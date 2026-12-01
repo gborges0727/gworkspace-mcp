@@ -15,6 +15,7 @@ from gworkspace_mcp.server import create_server
 from gworkspace_mcp.tools import register_all
 
 EXPECTED = sorted([
+    # accounts, Drive, comments, Docs, Sheets, Slides
     "a1_to_grid_range", "append_text", "append_values", "batch_update_values", "clear_values",
     "copy_file", "create_comment", "create_file", "create_presentation", "create_spreadsheet",
     "download_file_content", "get_doc_outline", "get_file_metadata", "get_file_permissions",
@@ -25,11 +26,24 @@ EXPECTED = sorted([
     "replace_text_in_presentation", "reply_to_comment", "search_files", "share_file",
     "trash_file", "update_doc", "update_file", "update_formulas", "update_presentation",
     "update_spreadsheet", "update_values",
+    # Gmail
+    "create_draft", "create_label", "delete_draft", "delete_label", "forward", "get_draft",
+    "get_message", "get_thread", "list_drafts", "list_labels", "mark_spam", "read_attachment",
+    "reply", "search_threads", "send_message", "trash", "update_draft", "update_label",
+    "update_labels",
+    # Calendar
+    "create_event", "delete_event", "find_meeting_times", "get_event", "list_calendars",
+    "list_events", "move_event", "query_free_busy", "quick_add_event", "respond_to_event",
+    "update_event",
 ])
 WRITE_PREFIXES = ("create_", "update_", "append_", "replace_", "trash_", "share_", "copy_",
-                  "clear_", "insert_", "batch_update_", "reply_")
+                  "clear_", "insert_", "batch_update_", "reply_", "delete_", "move_",
+                  "respond_", "quick_add_")
+WRITE_EXTRAS = ("reply", "forward", "trash", "mark_spam", "send_message")
+SEND_TOOLS = {"send_message"}
 READ_PREFIXES = ("get_", "read_", "list_", "search_")
-READ_ONLY_EXTRAS = ("a1_to_grid_range", "download_file_content")
+READ_ONLY_EXTRAS = ("a1_to_grid_range", "download_file_content", "query_free_busy",
+                    "find_meeting_times")
 DUMMY_ID = "1AbCdEfGhIjKlMnOp"
 WRITE_CALLS = [
     ("create_file", {"title": "t"}),
@@ -77,17 +91,19 @@ def test_write_registry_matches_tool_names(store):
     _, ctx = server_and_context(store)
     assert ctx.write_tools <= set(EXPECTED)
     for name in EXPECTED:
-        if name.startswith(WRITE_PREFIXES):
+        if name.startswith(WRITE_PREFIXES) or name in WRITE_EXTRAS:
             assert name in ctx.write_tools, name
         if name.startswith(READ_PREFIXES) or name in READ_ONLY_EXTRAS:
             assert name not in ctx.write_tools, name
+    assert ctx.send_tools == SEND_TOOLS
+    assert ctx.send_tools <= ctx.write_tools
 
 
 def test_every_write_tool_refuses_read_only_account(store):
     add(store, "personal", "me@gmail.com", read_only=True)
     mcp, ctx = server_and_context(store)
     tools = {t.name: t for t in anyio.run(mcp.list_tools)}
-    assert ctx.write_tools
+    assert len(ctx.write_tools) == 39
     for name in sorted(ctx.write_tools):
         with mock.patch.object(context, "build") as build, \
                 mock.patch.object(context, "credentials_for") as creds:
