@@ -1,9 +1,11 @@
+import asyncio
+import time
 from unittest import mock
 
 import anyio
 import pytest
-from mcp.server.fastmcp import FastMCP
-from mcp.server.fastmcp.exceptions import ToolError
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 
 from conftest import add
 from gworkspace_mcp import context
@@ -38,7 +40,7 @@ WRITE_CALLS = [
 
 def server_and_context(store):
     """Build the server the way create_server does, but keep the Context."""
-    mcp, ctx = FastMCP("gworkspace"), Context(store)
+    mcp, ctx = MCPServer("gworkspace"), Context(store)
     register_all(mcp, ctx)
     return mcp, ctx
 
@@ -53,8 +55,8 @@ def dummy_value(schema: dict):
 
 
 def required_args(tool) -> dict:
-    props = tool.inputSchema["properties"]
-    return {name: dummy_value(props[name]) for name in tool.inputSchema.get("required", [])}
+    props = tool.input_schema["properties"]
+    return {name: dummy_value(props[name]) for name in tool.input_schema.get("required", [])}
 
 
 def call(mcp, name, args):
@@ -68,7 +70,7 @@ def test_tool_names_with_no_accounts(store):
 def test_every_google_tool_takes_account(store):
     for t in anyio.run(create_server(store).list_tools):
         if t.name != "list_accounts":
-            assert "account" in t.inputSchema["properties"], t.name
+            assert "account" in t.input_schema["properties"], t.name
 
 
 def test_write_registry_matches_tool_names(store):
@@ -172,3 +174,25 @@ def test_create_file_calls_drive(store):
     assert kwargs["body"] == {"name": "t", "mimeType": "application/vnd.google-apps.document"}
     assert kwargs["supportsAllDrives"]
     assert "media_body" not in kwargs
+
+
+def test_sync_tools_run_off_the_event_loop(store):
+    """Two slow calls overlap, so one blocking Google request does not stall the server."""
+    add(store, "llc", "me@llc.com")
+    mcp = create_server(store)
+
+    def slow_execute():
+        time.sleep(0.3)
+        return {"files": []}
+
+    async def two_calls():
+        start = time.monotonic()
+        await asyncio.gather(*(mcp.call_tool("search_files", {"account": "llc"}) for _ in range(2)))
+        return time.monotonic() - start
+
+    with mock.patch.object(context, "credentials_for", return_value=mock.MagicMock(valid=True)), \
+            mock.patch.object(context, "build") as build:
+        build.return_value.files.return_value.list.return_value.execute.side_effect = slow_execute
+        elapsed = asyncio.run(two_calls())
+    assert build.return_value.files.return_value.list.return_value.execute.call_count == 2
+    assert elapsed < 0.5

@@ -1,6 +1,8 @@
-"""Builds the FastMCP server and registers every tool module."""
+"""Builds the MCPServer and registers every tool module."""
 
-from mcp.server.fastmcp import FastMCP
+from importlib.metadata import version
+
+from mcp.server.mcpserver import MCPServer
 
 from .config import Store
 from .context import Context
@@ -15,7 +17,7 @@ INSTRUCTIONS = (
 )
 
 
-def create_server(store: Store) -> FastMCP:
-    mcp = FastMCP("gworkspace", instructions=INSTRUCTIONS)
+def create_server(store: Store) -> MCPServer:
+    mcp = MCPServer("gworkspace", version=version("gworkspace-accounts-mcp"), instructions=INSTRUCTIONS)
     register_all(mcp, Context(store))
     return mcp

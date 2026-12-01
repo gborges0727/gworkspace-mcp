@@ -1,7 +1,7 @@
 from unittest import mock
 
 import pytest
-from mcp.server.fastmcp.exceptions import ToolError
+from mcp.server.mcpserver.exceptions import ToolError
 
 from conftest import add
 from gworkspace_mcp import context

@@ -5,8 +5,9 @@ from unittest import mock
 import anyio
 import pytest
 from googleapiclient.errors import HttpError
-from mcp.server.fastmcp import Image
-from mcp.server.fastmcp.exceptions import ToolError
+from mcp.server.mcpserver import Context as MCPContext
+from mcp.server.mcpserver import Image
+from mcp.server.mcpserver.exceptions import ToolError
 
 from conftest import add
 from gworkspace_mcp import context
@@ -18,8 +19,8 @@ FID = "1AbCdEfGhIjKlMnOp"
 
 
 def call(mcp, name, args):
-    """Call a tool through FastMCP's tool manager and return the raw Python result."""
-    return anyio.run(mcp._tool_manager.call_tool, name, args)
+    """Call a tool through the MCPServer tool manager and return the raw Python result."""
+    return anyio.run(mcp._tool_manager.call_tool, name, args, MCPContext(mcp_server=mcp))
 
 
 class Google:

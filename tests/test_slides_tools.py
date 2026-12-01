@@ -4,7 +4,7 @@ from unittest import mock
 
 import anyio
 import pytest
-from mcp.server.fastmcp.exceptions import ToolError
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ImageContent
 
 from conftest import add
@@ -29,8 +29,7 @@ def call(mcp, name, args):
 def data(mcp, name, args):
     """Call a tool that returns a dict and parse its JSON text content."""
     result = call(mcp, name, args)
-    content = result[0] if isinstance(result, tuple) else result
-    return json.loads(content[0].text)
+    return json.loads(result.content[0].text)
 
 
 @pytest.fixture
@@ -46,7 +45,7 @@ def test_slides_tools_registered_with_account(store):
     for name in ("read_presentation", "get_presentation_outline", "read_slide_page",
                  "read_slide_page_thumbnail", "update_presentation",
                  "replace_text_in_presentation", "create_presentation"):
-        assert "account" in tools[name].inputSchema["properties"], name
+        assert "account" in tools[name].input_schema["properties"], name
 
 
 @pytest.mark.parametrize("name,args", WRITE_CALLS)
@@ -102,10 +101,9 @@ def test_thumbnail_returns_image_content(api, tmp_path):
     pages.getThumbnail.assert_called_once_with(
         presentationId=PRES, pageObjectId="p1",
         thumbnailProperties_thumbnailSize="MEDIUM", thumbnailProperties_mimeType="PNG")
-    content = result[0] if isinstance(result, tuple) else result
-    images = [c for c in content if isinstance(c, ImageContent)]
+    images = [c for c in result.content if isinstance(c, ImageContent)]
     assert len(images) == 1
-    assert images[0].mimeType == "image/png"
+    assert images[0].mime_type == "image/png"
     assert base64.b64decode(images[0].data) == PNG
     assert (tmp_path / "p1.png").read_bytes() == PNG
 

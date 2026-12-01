@@ -3,7 +3,7 @@ from unittest import mock
 
 import anyio
 import pytest
-from mcp.server.fastmcp.exceptions import ToolError
+from mcp.server.mcpserver.exceptions import ToolError
 
 from conftest import add
 from gworkspace_mcp import context
@@ -63,12 +63,11 @@ def call(mcp, name, args):
 
 
 def structured(result):
-    """Return the tool's dict result, whether FastMCP gives structured output or JSON text."""
-    if isinstance(result, tuple):
-        result = result[1] if isinstance(result[1], dict) and "result" not in result[1] else result[0]
-    if isinstance(result, dict):
-        return result
-    return json.loads(result[0].text)
+    """Return the tool's dict result, whether MCPServer gives structured output or JSON text."""
+    data = result.structured_content
+    if isinstance(data, dict) and "result" not in data:
+        return data
+    return json.loads(result.content[0].text)
 
 
 @pytest.fixture

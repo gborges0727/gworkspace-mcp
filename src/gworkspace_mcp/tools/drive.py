@@ -6,7 +6,7 @@ from pathlib import Path
 
 from googleapiclient.errors import HttpError
 from googleapiclient.http import MediaFileUpload, MediaInMemoryUpload
-from mcp.server.fastmcp import Image
+from mcp.server.mcpserver import Image
 
 from ..context import resolve_file_id
 from . import drive_content as dc

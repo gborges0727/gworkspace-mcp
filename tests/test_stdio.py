@@ -23,7 +23,8 @@ async def list_tools(home: Path) -> list[str]:
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
             init = await session.initialize()
-            assert init.serverInfo.name == "gworkspace"
+            assert init.server_info.name == "gworkspace"
+            assert init.server_info.version
             assert "list_accounts" in (init.instructions or "")
             return sorted(t.name for t in (await session.list_tools()).tools)
 

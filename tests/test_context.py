@@ -4,8 +4,8 @@ from unittest import mock
 import pytest
 from googleapiclient.errors import HttpError
 from httplib2 import Response
-from mcp.server.fastmcp import FastMCP
-from mcp.server.fastmcp.exceptions import ToolError
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 
 from conftest import add
 from gworkspace_mcp import context
@@ -72,7 +72,7 @@ def test_service_checks_scope_per_api(store):
 
 def test_tool_decorator_converts_errors(store):
     add(store, "llc", "me@llc.com")
-    mcp, ctx = FastMCP("t"), Context(store)
+    mcp, ctx = MCPServer("t"), Context(store)
 
     @ctx.tool(mcp)
     def boom(account: str | None = None) -> str:

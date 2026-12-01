@@ -30,9 +30,13 @@ only your own module.
    Return plain strings, dicts or lists, and include ``webViewLink`` where a
    file is involved. Pass ``supportsAllDrives=True`` (and
    ``includeItemsFromAllDrives=True`` on lists) on Drive calls.
-7. Never print or return token values. Never call Google at import or
+7. Write tool bodies as plain ``def`` functions and make blocking Google calls
+   in them. MCPServer (mcp 2.x) runs each sync tool call on a worker thread, so
+   a slow request does not hold up other calls. Do not make a tool ``async def``
+   unless it awaits something, because an async body runs on the event loop.
+8. Never print or return token values. Never call Google at import or
    registration time, since the server must start with no accounts.
-8. Add tests under ``tests/`` that patch ``gworkspace_mcp.context.build`` so
+9. Add tests under ``tests/`` that patch ``gworkspace_mcp.context.build`` so
    nothing reaches the network.
 
 Example::
@@ -56,7 +60,7 @@ from urllib.parse import parse_qs, urlparse
 
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
-from mcp.server.fastmcp.exceptions import ToolError
+from mcp.server.mcpserver.exceptions import ToolError
 
 from .auth import AuthError, credentials_for, reauth_hint
 from .config import API_SCOPES, Account, ConfigError, Store

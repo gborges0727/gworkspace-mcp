@@ -3,8 +3,8 @@ from unittest import mock
 
 import anyio
 import pytest
-from mcp.server.fastmcp import FastMCP
-from mcp.server.fastmcp.exceptions import ToolError
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 
 from conftest import add
 from gworkspace_mcp import context
@@ -16,7 +16,7 @@ URL = f"https://docs.google.com/spreadsheets/d/{SID}/edit#gid=0"
 
 
 def make_server(store):
-    mcp = FastMCP("test")
+    mcp = MCPServer("test")
     sheets_module.register(mcp, Context(store))
     return mcp
 
@@ -26,11 +26,10 @@ def call(mcp, name, args):
 
 
 def result(res):
-    """Return the tool's return value from a FastMCP call_tool response."""
-    if isinstance(res, tuple):
-        structured = res[1]
-        return structured.get("result", structured)
-    return json.loads(res[0].text)
+    """Return the tool's return value from an MCPServer call_tool response."""
+    if res.structured_content is not None:
+        return res.structured_content.get("result", res.structured_content)
+    return json.loads(res.content[0].text)
 
 
 @pytest.fixture
@@ -68,7 +67,7 @@ def test_every_tool_is_registered_and_takes_account(store):
     expected = {name for name, _ in WRITE_CALLS} | {"get_spreadsheet", "get_values", "a1_to_grid_range"}
     assert set(tools) == expected
     for t in tools.values():
-        assert "account" in t.inputSchema["properties"], t.name
+        assert "account" in t.input_schema["properties"], t.name
 
 
 @pytest.mark.parametrize("name,args", WRITE_CALLS)

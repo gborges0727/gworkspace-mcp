@@ -18,7 +18,7 @@ classifiers = [
     "Topic :: Office/Business",
 ]
 dependencies = [
-    "mcp>=1.10,<2",
+    "mcp>=2.3,<3",
     "google-api-python-client",
     "google-auth",
     "google-auth-oauthlib",

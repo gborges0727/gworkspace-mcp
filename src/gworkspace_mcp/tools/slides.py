@@ -4,7 +4,7 @@ import os
 import urllib.request
 from pathlib import Path
 
-from mcp.server.fastmcp import Image
+from mcp.server.mcpserver import Image
 
 from ..context import resolve_file_id
 from .slides_outline import outline
