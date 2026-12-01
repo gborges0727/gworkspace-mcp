@@ -25,7 +25,7 @@ Each person who runs this server creates their own OAuth client. The project shi
    ```
 
    You can also turn each one on from **APIs & Services > Library** in the console. You only need the APIs for the services you plan to use.
-3. Open **Google Auth Platform** in the console. Under **Audience**, choose **External**, then click **Publish app**. An app left in "Testing" status gets tokens that Google expires after 7 days, so you would sign in again every week. A published app that Google has not verified works for up to 100 users. Each account you sign in sees an "unverified app" warning once.
+3. Open **Google Auth Platform** in the console. Under **Branding**, enter an app name and your email. Google needs a home page and a privacy policy link before it will publish the app. You can use `https://github.com/gborges0727/gworkspace-mcp` and `https://github.com/gborges0727/gworkspace-mcp/blob/main/PRIVACY.md`, with `github.com` as the authorized domain. Under **Audience**, choose **External**, then click **Publish app**. An app left in "Testing" status gets tokens that Google expires after 7 days, so you would sign in again every week. A published app that Google has not verified works for up to 100 users. Each account you sign in sees an "unverified app" warning once.
 4. Under **Clients**, create a client of type **Desktop app** and download its JSON file.
 5. Save that file as `~/.config/gworkspace-mcp/client_secret.json`:
 
