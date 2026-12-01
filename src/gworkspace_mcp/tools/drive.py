@@ -1,13 +1,14 @@
 """Google Drive tools: search, read, download, create, copy, update, trash and share files."""
 
 import base64
+import os
 import re
-from pathlib import Path
 
 from googleapiclient.errors import HttpError
 from googleapiclient.http import MediaFileUpload, MediaInMemoryUpload
 from mcp.server.mcpserver import Image
 
+from ..config import ConfigError
 from ..context import resolve_file_id
 from . import drive_content as dc
 from .comments import fetch_comments, render_comments
@@ -176,6 +177,23 @@ def share_request(role: str, email_address: str | None, share_type: str, domain:
     if expiration_time:
         body["expirationTime"] = expiration_time
     return body, params
+
+
+PUBLIC_SHARE_ENV = "GWORKSPACE_MCP_ALLOW_PUBLIC_SHARE"
+
+
+def check_public_share(share_type: str, env=None) -> None:
+    """Refuse 'anyone' and 'domain' shares unless the user turned them on in the environment."""
+    env = os.environ if env is None else env
+    if share_type in ("anyone", "domain") and env.get(PUBLIC_SHARE_ENV) != "1":
+        what = "anyone with the link" if share_type == "anyone" else "everyone in a domain"
+        raise ValueError(
+            f"Refusing to share with {what} (share_type '{share_type}'): this server blocks link "
+            f"and domain sharing by default. Share with specific people (share_type 'user' or "
+            f"'group') instead, or ask the user. To allow it, the user sets {PUBLIC_SHARE_ENV}=1 "
+            "in the environment of this MCP server (for example in the client's MCP config) and "
+            "restarts the server."
+        )
 
 
 def truncate(text: str, max_chars: int) -> tuple[str, bool]:
@@ -363,7 +381,7 @@ def register(mcp, ctx):
     @ctx.tool(mcp)
     def drive_download(file: str, export_mime_type: str | None = None,
                               revision_id: str | None = None, save_to: str | None = None,
-                              account: str | None = None) -> dict:
+                              overwrite: bool = False, account: str | None = None) -> dict:
         """Download a Drive file's bytes, either to a local path or inline as base64.
 
         Google Docs, Sheets, Slides and Drawings have no bytes of their own, so they are
@@ -374,11 +392,17 @@ def register(mcp, ctx):
         which works only for files that are not Google Docs, Sheets or Slides.
 
         `save_to` is a path on this machine (~ is expanded). When it is an existing
-        folder, the file is written inside it under its Drive name. Returns path and bytes.
+        folder, the file is written inside it under its Drive name. The folder must
+        exist. An existing file is kept and the call fails unless `overwrite` is true.
+        Hidden files and folders in the home folder (~/.ssh, ~/.config and the like)
+        and this server's config folder are refused, and when the user set
+        GWORKSPACE_MCP_FILE_ROOTS only those folders are allowed. Returns path and bytes.
         Without `save_to`, returns base64 content for files up to 1 MB and refuses larger
         ones. Use drive_read_content instead to read a file as text. `file` is a file ID
         or URL. `account` is a label or email from accounts_list.
         """
+        if save_to:
+            ctx.local_write_path(save_to, "download")  # refuse a bad path before any Google call
         drive = ctx.service(account, "drive")
         meta = get_file(drive, resolve_file_id(file), "id,name,mimeType,size")
         fid, mime, name = meta["id"], meta.get("mimeType", ""), meta.get("name", "")
@@ -404,22 +428,13 @@ def register(mcp, ctx):
             else:
                 request = drive.files().get_media(fileId=fid, supportsAllDrives=True)
         if save_to:
-            path = Path(save_to).expanduser()
-            if path.is_dir():
-                filename = safe_name(name, fid)
-                ext = EXPORT_EXTENSIONS.get(out_mime, "") if mime.startswith(dc.GOOGLE) else ""
-                if ext and not filename.lower().endswith(ext):
-                    filename += ext
-                path = path / filename
-            if not path.parent.is_dir():
-                raise ValueError(f"The folder {path.parent} does not exist.")
-            try:
-                with open(path, "wb") as fh:
-                    dc.download(request, fh)
-            except BaseException:
-                path.unlink(missing_ok=True)
-                raise
-            return {"path": str(path), "bytes": path.stat().st_size, "mimeType": out_mime}
+            filename = safe_name(name, fid)
+            ext = EXPORT_EXTENSIONS.get(out_mime, "") if mime.startswith(dc.GOOGLE) else ""
+            if ext and not filename.lower().endswith(ext):
+                filename += ext
+            path = ctx.local_write_path(save_to, filename)
+            size = ctx.write_local_file(path, lambda fh: dc.download(request, fh), overwrite)
+            return {"path": str(path), "bytes": size, "mimeType": out_mime}
         too_big = (f"'{name}' is over {INLINE_DOWNLOAD_LIMIT} bytes (1 MB), too large to return inline. "
                    "Pass save_to with a local path or folder to write it to disk.")
         if size > INLINE_DOWNLOAD_LIMIT:
@@ -513,7 +528,10 @@ def register(mcp, ctx):
         With no content, set `mime_type` to 'document', 'spreadsheet', 'presentation' or
         'folder' to create an empty Google Doc, Sheet, Slides deck or folder.
         `text_content` uploads text. `local_path` uploads a file from this machine. Pass
-        one of them, not both. `content_mime_type` is the type of the uploaded bytes. It
+        one of them, not both. `local_path` may not be a hidden file or inside a hidden
+        folder in the home folder (~/.ssh, ~/.config and the like) or this server's
+        config folder, and when the user set GWORKSPACE_MCP_FILE_ROOTS it must be
+        inside one of those folders. `content_mime_type` is the type of the uploaded bytes. It
         is guessed from local_path or the title's extension, and text_content with no hint
         is treated as Markdown.
 
@@ -539,9 +557,7 @@ def register(mcp, ctx):
             params["media_body"] = MediaInMemoryUpload(text_content.encode("utf-8"),
                                                        mimetype=content, resumable=False)
         elif local_path:
-            path = Path(local_path).expanduser()
-            if not path.is_file():
-                raise ValueError(f"No file at {path}.")
+            path = ctx.local_read_path(local_path)
             params["media_body"] = MediaFileUpload(str(path), mimetype=content, resumable=True)
         return ctx.service(account, "drive").files().create(**params).execute()
 
@@ -616,13 +632,28 @@ def register(mcp, ctx):
         `role` is 'reader', 'commenter' or 'writer' (ownership cannot be transferred).
         `share_type` is 'user' or 'group' (needs `email_address`), 'domain' (needs
         `domain`, such as 'example.com'), or 'anyone' (link sharing, no address).
-        `send_notification` and `email_message` apply to user and group shares.
+        'domain' and 'anyone' shares are refused unless the user set
+        GWORKSPACE_MCP_ALLOW_PUBLIC_SHARE=1 for this server.
+        `send_notification` and `email_message` apply to user and group shares. With
+        `send_notification` true (the default) Google emails the recipient from this
+        account, so a no-send account refuses it; pass send_notification=false there.
         `expiration_time` is an RFC 3339 time such as '2026-12-31T23:59:59Z'.
         Returns the new permission and the file's webViewLink. `file` is a file ID or URL.
         `account` is a label or email from accounts_list and must not be read-only.
         """
         body, extra = share_request(role, email_address, share_type, domain, send_notification,
                                     email_message, expiration_time)
+        check_public_share(share_type)
+        if extra.get("sendNotificationEmail"):
+            try:
+                ctx.require_send(account)
+            except ConfigError:
+                label = ctx.account(account).label
+                raise ConfigError(
+                    f"Account '{label}' is set to no-send, and sharing with send_notification=true "
+                    "makes Google email the recipient from this account. Retry with "
+                    "send_notification=false to share without the email, or ask the user."
+                ) from None
         drive, fid = ctx.service(account, "drive"), resolve_file_id(file)
         perm = drive.permissions().create(fileId=fid, body=body, fields=PERMISSION_FIELDS,
                                           supportsAllDrives=True, **extra).execute()

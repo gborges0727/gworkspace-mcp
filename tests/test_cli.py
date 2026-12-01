@@ -65,10 +65,58 @@ def test_add_refuses_overwrite_without_force(store):
 def test_add_with_force_and_read_only(store, capsys):
     add(store, "llc", "old@llc.com")
     fake = Account("llc", "new@llc.com", True, {})
-    with mock.patch.object(auth, "sign_in", return_value=fake) as sign_in:
+    with mock.patch.object(auth, "sign_in", return_value=fake) as sign_in, \
+            mock.patch.object(auth, "revoke", return_value=True):
         main(["accounts", "add", "llc", "--read-only", "--force"])
     sign_in.assert_called_once_with(mock.ANY, "llc", True, services=list(SERVICES), no_send=False)
     assert "Signed in as new@llc.com" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("revoked,phrase", [(True, "Revoked the old token for old@llc.com"),
+                                            (False, "Revoking the old token for old@llc.com at Google failed")])
+def test_add_force_revokes_replaced_token(store, capsys, revoked, phrase):
+    add(store, "llc", "old@llc.com")
+    new = Account("llc", "new@llc.com", False, {"refresh_token": "new-refresh"})
+
+    def sign_in(st, *a, **k):
+        st.save(new)  # the real sign_in saves over the old account file
+        return new
+
+    with mock.patch.object(auth, "sign_in", side_effect=sign_in), \
+            mock.patch.object(auth, "revoke", return_value=revoked) as revoke:
+        main(["accounts", "add", "llc", "--force"])
+    revoke.assert_called_once()
+    assert revoke.call_args.args[0]["refresh_token"] == "fake-refresh"
+    out = capsys.readouterr().out
+    assert "Signed in as new@llc.com" in out and phrase in out
+    assert store.load("llc").token == {"refresh_token": "new-refresh"}
+
+
+def test_add_force_keeps_token_of_same_google_user(store, capsys):
+    """Google revokes the whole grant, so revoking the same user's old token would kill the new one."""
+    add(store, "llc", "me@llc.com")
+    new = Account("llc", "Me@llc.com", False, {"refresh_token": "new-refresh"})
+    with mock.patch.object(auth, "sign_in", return_value=new), mock.patch.object(auth, "revoke") as revoke:
+        main(["accounts", "add", "llc", "--force"])
+    revoke.assert_not_called()
+
+
+def test_add_force_never_revokes_when_sign_in_fails(store):
+    add(store, "llc", "old@llc.com")
+    with mock.patch.object(auth, "sign_in", side_effect=ValueError("state mismatch")), \
+            mock.patch.object(auth, "revoke") as revoke:
+        with pytest.raises(SystemExit, match="state mismatch"):
+            main(["accounts", "add", "llc", "--force"])
+    revoke.assert_not_called()
+    assert store.load("llc").email == "old@llc.com"
+
+
+def test_hints_use_uvx_command(store, capsys):
+    assert auth.reauth_hint("llc") == "Run 'uvx gworkspace-accounts-mcp accounts add llc --force' in a terminal, then retry."
+    main(["accounts", "list"])
+    assert "Run 'uvx gworkspace-accounts-mcp accounts add <label>'" in capsys.readouterr().out
+    assert Account("x", None, False, {}, services=["drive"]).add_command() == \
+        "uvx gworkspace-accounts-mcp accounts add x --force --services drive"
 
 
 def test_add_without_client_secret(store):

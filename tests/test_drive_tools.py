@@ -29,7 +29,7 @@ class Google:
     def __init__(self):
         self.apis: dict[str, mock.MagicMock] = {}
 
-    def __call__(self, api, version, credentials=None, cache_discovery=False):
+    def __call__(self, api, version, **kwargs):
         return self.apis.setdefault(api, mock.MagicMock(name=api))
 
     @property

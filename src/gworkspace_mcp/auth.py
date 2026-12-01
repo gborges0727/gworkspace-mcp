@@ -11,7 +11,7 @@ from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 
-from .config import SERVICES, Account, ConfigError, Store, all_scopes
+from .config import CLI, SERVICES, Account, ConfigError, Store, all_scopes
 
 REDIRECT_URI = "http://localhost:8765/"
 REVOKE_URL = "https://oauth2.googleapis.com/revoke"
@@ -22,7 +22,12 @@ class AuthError(Exception):
 
 
 def reauth_hint(label: str) -> str:
-    return f"Run 'gworkspace-mcp accounts add {label} --force' in a terminal, then retry."
+    return f"Run '{CLI} accounts add {label} --force' in a terminal, then retry."
+
+
+def refresh_refused(label: str) -> str:
+    """The error text for a token Google will no longer refresh."""
+    return f"Google refused to refresh the token for '{label}'. {reauth_hint(label)}"
 
 
 def parse_pasted_redirect(pasted: str, expected_state: str) -> str:
@@ -30,6 +35,9 @@ def parse_pasted_redirect(pasted: str, expected_state: str) -> str:
     pasted = pasted.strip()
     if not pasted:
         raise ValueError("Nothing was pasted.")
+    if "://" not in pasted and "?" in pasted:
+        # A paste without the scheme, such as localhost:8765/?state=...&code=...
+        pasted = "http://" + pasted
     if "://" not in pasted and "code=" not in pasted:
         return pasted
     query = parse_qs(urlparse(pasted).query if "://" in pasted else pasted.lstrip("?"))
@@ -100,9 +108,7 @@ def credentials_for(store: Store, account: Account) -> Credentials:
         try:
             creds.refresh(Request())
         except RefreshError:
-            raise AuthError(
-                f"Google refused to refresh the token for '{account.label}'. {reauth_hint(account.label)}"
-            ) from None
+            raise AuthError(refresh_refused(account.label)) from None
         account.token = json.loads(creds.to_json())
         store.save(account)
     return creds

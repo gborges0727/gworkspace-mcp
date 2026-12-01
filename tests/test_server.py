@@ -217,7 +217,7 @@ def test_search_files_calls_drive(store):
         files.list.return_value.execute.return_value = {"files": [{"id": "abc", "name": "Plan"}]}
         result = call(create_server(store), "drive_search",
                       {"query": "name contains 'it\\'s'", "account": "me@llc.com"})
-    build.assert_called_once_with("drive", "v3", credentials=creds, cache_discovery=False)
+    build.assert_called_once_with("drive", "v3", http=mock.ANY, cache_discovery=False)
     kwargs = files.list.call_args.kwargs
     assert kwargs["q"] == "(name contains 'it\\'s') and trashed = false"
     assert kwargs["supportsAllDrives"] and kwargs["includeItemsFromAllDrives"]
@@ -234,7 +234,7 @@ def test_create_file_calls_drive(store):
         files.create.return_value.execute.return_value = {"id": "new", "name": "t"}
         call(create_server(store), "drive_create",
              {"title": "t", "mime_type": "document", "account": "llc"})
-    build.assert_called_once_with("drive", "v3", credentials=creds, cache_discovery=False)
+    build.assert_called_once_with("drive", "v3", http=mock.ANY, cache_discovery=False)
     kwargs = files.create.call_args.kwargs
     assert kwargs["body"] == {"name": "t", "mimeType": "application/vnd.google-apps.document"}
     assert kwargs["supportsAllDrives"]

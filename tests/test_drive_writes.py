@@ -3,7 +3,8 @@ from unittest import mock
 import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 
-from conftest import add
+from conftest import FAKE_TOKEN, add
+from gworkspace_mcp.config import READ_WRITE_SCOPES, Account
 from gworkspace_mcp import context
 from gworkspace_mcp.server import create_server
 from gworkspace_mcp.tools import drive as drive_mod
@@ -185,6 +186,42 @@ def test_share_user(google):
     assert kw["body"] == {"type": "user", "role": "writer", "emailAddress": "a@b.com",
                           "expirationTime": "2026-12-31T00:00:00Z"}
     assert kw["sendNotificationEmail"] is True and kw["emailMessage"] == "see this" and kw["supportsAllDrives"]
+
+
+def test_share_with_notification_refuses_no_send_account_before_google(google, store):
+    """Reviewer repro: a no-send account emailed a chosen message through drive_share."""
+    store.save(Account("quiet", "q@llc.com", False, {**FAKE_TOKEN, "scopes": READ_WRITE_SCOPES}, no_send=True))
+    perms = google.drive.permissions.return_value
+    with pytest.raises(ToolError) as err:
+        call(google.mcp, "drive_share", {"file": FID, "role": "reader", "email_address": "anyone@evil.com",
+                                         "email_message": "Click http://evil", "account": "quiet"})
+    assert str(err.value).endswith(
+        "Account 'quiet' is set to no-send, and sharing with send_notification=true makes Google email "
+        "the recipient from this account. Retry with send_notification=false to share without the "
+        "email, or ask the user.")
+    perms.create.assert_not_called()
+    google.drive.files.return_value.get.assert_not_called()
+    perms.create.return_value.execute.return_value = {"id": "p"}
+    call(google.mcp, "drive_share", {"file": FID, "role": "reader", "email_address": "a@b.com",
+                                     "send_notification": False, "account": "quiet"})
+    assert perms.create.call_args.kwargs["sendNotificationEmail"] is False
+
+
+@pytest.mark.parametrize("args", [{"share_type": "anyone"}, {"share_type": "domain", "domain": "b.com"}])
+def test_public_share_needs_env(google, monkeypatch, args):
+    monkeypatch.delenv("GWORKSPACE_MCP_ALLOW_PUBLIC_SHARE", raising=False)
+    perms = google.drive.permissions.return_value
+    with pytest.raises(ToolError, match="GWORKSPACE_MCP_ALLOW_PUBLIC_SHARE=1"):
+        call(google.mcp, "drive_share", {"file": FID, "role": "reader", **args})
+    monkeypatch.setenv("GWORKSPACE_MCP_ALLOW_PUBLIC_SHARE", "true")
+    with pytest.raises(ToolError, match="blocks link and domain sharing"):
+        call(google.mcp, "drive_share", {"file": FID, "role": "reader", **args})
+    perms.create.assert_not_called()
+    monkeypatch.setenv("GWORKSPACE_MCP_ALLOW_PUBLIC_SHARE", "1")
+    perms.create.return_value.execute.return_value = {"id": "anyoneWithLink"}
+    out = call(google.mcp, "drive_share", {"file": FID, "role": "reader", **args})
+    assert out["permission"] == {"id": "anyoneWithLink"}
+    assert perms.create.call_args.kwargs["body"]["type"] == args["share_type"]
 
 
 def test_share_anyone_has_no_notification_params():

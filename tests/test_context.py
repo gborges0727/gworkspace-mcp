@@ -94,7 +94,7 @@ def test_service_refuses_api_the_account_lacks(store):
         creds.assert_not_called()
     msg = str(err.value)
     assert "not set up for gmail" in msg and "its services: drive" in msg
-    assert "'gworkspace-mcp accounts add llc --force --services drive,gmail --no-send'" in msg
+    assert "'uvx gworkspace-accounts-mcp accounts add llc --force --services drive,gmail --no-send'" in msg
 
 
 def test_service_names_fix_when_scope_not_granted(store):
@@ -121,7 +121,7 @@ def test_require_send(store):
         ctx.require_send("quiet")
     msg = str(err.value)
     assert msg.startswith("Account 'quiet' is set to no-send, so this tool cannot send email. Save a draft instead")
-    assert "'gworkspace-mcp accounts add quiet --force --services gmail'" in msg
+    assert "'uvx gworkspace-accounts-mcp accounts add quiet --force --services gmail'" in msg
     with pytest.raises(ConfigError, match="read-only") as err:
         ctx.require_send("personal")
     assert "--services drive,docs,sheets,slides,gmail,calendar'" in str(err.value)

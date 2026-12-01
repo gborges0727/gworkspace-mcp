@@ -102,7 +102,7 @@ def addresses(values) -> list[str]:
     """Split, validate and normalize a list of recipient strings.
 
     Each entry may be `a@b.com`, `Name <a@b.com>`, or several of those separated by commas.
-    Raises ValueError for an address without '@'.
+    Raises ValueError for an address without '@' or with non-ASCII characters.
     """
     if not values:
         return []
@@ -114,6 +114,10 @@ def addresses(values) -> list[str]:
             continue
         if "@" not in addr or addr.startswith("@") or addr.endswith("@") or " " in addr:
             raise ValueError(f"Not a valid email address: {formataddr((name, addr)) or addr!r}.")
+        if not addr.isascii():
+            raise ValueError(f"Not a valid email address: {addr!r} has non-ASCII characters. "
+                             "Gmail cannot send to it here. Write the domain in its ASCII "
+                             "(xn--) form, or ask the user for another address.")
         out.append(formataddr((name, addr)) if name else addr)
     return out
 
@@ -138,23 +142,29 @@ def _guess_type(filename: str) -> str:
     return mimetypes.guess_type(filename)[0] or "application/octet-stream"
 
 
-def load_attachments(specs: list[dict] | None) -> list[Attachment]:
+def load_attachments(specs: list[dict] | None, read_path=None) -> list[Attachment]:
     """Turn attachment dicts into Attachment objects.
 
     Each dict is {"path": local path} or {"content_base64": ..., "filename": ...}, plus
     optional "filename", "mime_type" and "inline". Inline attachments get the
     Content-ID att<N>, where N is the dict's 0-based position in the list.
+    `read_path` checks a "path" and returns the Path to read, raising ValueError for a
+    path tools may not read (the tools pass ctx.local_read_path). Without it, any
+    "path" is refused.
     """
     out = []
     for n, spec in enumerate(specs or []):
         if not isinstance(spec, dict):
             raise ValueError(f"Attachment {n} must be an object with 'path' or 'content_base64'.")
         if spec.get("path"):
-            path = Path(str(spec["path"])).expanduser()
-            if not path.is_file():
-                raise ValueError(f"Attachment {n}: no file at {path}.")
+            if read_path is None:
+                raise ValueError(f"Attachment {n}: local paths are not allowed here.")
+            try:
+                path = Path(read_path(str(spec["path"])))
+            except ValueError as e:
+                raise ValueError(f"Attachment {n}: {e}") from None
             data = path.read_bytes()
-            filename = spec.get("filename") or path.name
+            filename = spec.get("filename") or Path(str(spec["path"])).name
         elif spec.get("content_base64") is not None:
             filename = spec.get("filename")
             if not filename:

@@ -85,7 +85,7 @@ def test_get_spreadsheet_default_fields_and_url(api):
     mcp, build = api
     spreadsheets(build).get.return_value.execute.return_value = {"spreadsheetId": SID}
     call(mcp, "sheets_get", {"spreadsheet": URL})
-    build.assert_called_once_with("sheets", "v4", credentials=mock.ANY, cache_discovery=False)
+    build.assert_called_once_with("sheets", "v4", http=mock.ANY, cache_discovery=False)
     kwargs = spreadsheets(build).get.call_args.kwargs
     assert kwargs == {"spreadsheetId": SID, "includeGridData": False,
                       "fields": "spreadsheetId,properties.title,properties.locale,properties.timeZone,"

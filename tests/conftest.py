@@ -9,7 +9,10 @@ FAKE_TOKEN = {"token": "fake-access", "refresh_token": "fake-refresh", "client_i
 
 @pytest.fixture
 def store(tmp_path, monkeypatch):
-    monkeypatch.setenv("GWORKSPACE_MCP_HOME", str(tmp_path))
+    # The config home is a subfolder, so tests can use tmp_path for files that tools
+    # may read and write (tools refuse paths inside the config home).
+    (tmp_path / "config").mkdir()
+    monkeypatch.setenv("GWORKSPACE_MCP_HOME", str(tmp_path / "config"))
     monkeypatch.delenv("GWORKSPACE_MCP_CLIENT_SECRET", raising=False)
     return Store()
 

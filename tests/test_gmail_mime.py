@@ -4,6 +4,7 @@ from email import policy
 
 import pytest
 
+from gworkspace_mcp.context import Context
 from gworkspace_mcp.tools import gmail_mime as gm
 from gworkspace_mcp.tools import gmail_parse as gp
 
@@ -43,11 +44,12 @@ def test_html_body_with_explicit_plain_part():
     assert plain.get_content().strip() == "plain version"
 
 
-def test_attachments_from_path_and_base64(tmp_path):
+def test_attachments_from_path_and_base64(tmp_path, store):
     f = tmp_path / "report.pdf"
     f.write_bytes(b"%PDF-1.4 data")
     atts = gm.load_attachments([{"path": str(f)},
-                                {"content_base64": base64.b64encode(b"a,b\n").decode(), "filename": "d.csv"}])
+                                {"content_base64": base64.b64encode(b"a,b\n").decode(), "filename": "d.csv"}],
+                               Context(store).local_read_path)
     msg = parse_raw(gm.encode(gm.build_message(to=["a@x.com"], body="see attached", attachments=atts)))
     assert msg.get_content_type() == "multipart/mixed"
     parts = list(msg.iter_attachments())
@@ -57,10 +59,10 @@ def test_attachments_from_path_and_base64(tmp_path):
     assert parts[1].get_content_type() == "text/csv"
 
 
-def test_attachment_path_expands_home(tmp_path, monkeypatch):
+def test_attachment_path_expands_home(tmp_path, monkeypatch, store):
     monkeypatch.setenv("HOME", str(tmp_path))
     (tmp_path / "n.txt").write_text("hi")
-    [att] = gm.load_attachments([{"path": "~/n.txt", "mime_type": "text/plain"}])
+    [att] = gm.load_attachments([{"path": "~/n.txt", "mime_type": "text/plain"}], Context(store).local_read_path)
     assert att.filename == "n.txt" and att.data == b"hi"
 
 
@@ -95,10 +97,23 @@ def test_bad_address_rejected(bad):
         gm.build_message(to=[bad], body="x")
 
 
-def test_bad_attachment_specs():
+@pytest.mark.parametrize("bad", ["ä@b.com", "Jörg <jörg@x.de>", "a@bücher.de"])
+def test_non_ascii_address_rejected(bad):
+    with pytest.raises(ValueError, match="non-ASCII"):
+        gm.addresses([bad])
+
+
+def test_non_ascii_display_name_allowed():
+    [addr] = gm.addresses(["Jörg Müller <j@x.de>"])
+    assert addr.endswith(" <j@x.de>")
+
+
+def test_bad_attachment_specs(store):
     with pytest.raises(ValueError, match="needs a filename"):
         gm.load_attachments([{"content_base64": "aGk="}])
-    with pytest.raises(ValueError, match="no file"):
+    with pytest.raises(ValueError, match="No file"):
+        gm.load_attachments([{"path": "/no/such/file"}], Context(store).local_read_path)
+    with pytest.raises(ValueError, match="local paths are not allowed"):
         gm.load_attachments([{"path": "/no/such/file"}])
     with pytest.raises(ValueError, match="not valid base64"):
         gm.load_attachments([{"content_base64": "!!!", "filename": "x"}])

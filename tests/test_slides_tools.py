@@ -112,10 +112,30 @@ def test_thumbnail_save_to_file_path(api, tmp_path):
     mcp, build = api
     pages = build.return_value.presentations.return_value.pages.return_value
     pages.getThumbnail.return_value.execute.return_value = {"contentUrl": "https://lh3.example/x"}
-    target = tmp_path / "sub" / "slide.png"
+    target = tmp_path / "slide.png"
     with mock.patch.object(slides, "_download", return_value=PNG):
         call(mcp, "slides_page_thumbnail", {"presentation": PRES, "page_id": "p1", "save_to": str(target)})
     assert target.read_bytes() == PNG
+
+
+def test_thumbnail_refuses_missing_folder_and_existing_file(api, tmp_path):
+    mcp, build = api
+    pages = build.return_value.presentations.return_value.pages.return_value
+    pages.getThumbnail.return_value.execute.return_value = {"contentUrl": "https://lh3.example/x"}
+    with mock.patch.object(slides, "_download", return_value=PNG) as dl:
+        with pytest.raises(ToolError, match="does not exist"):
+            call(mcp, "slides_page_thumbnail",
+                 {"presentation": PRES, "page_id": "p1", "save_to": str(tmp_path / "sub" / "slide.png")})
+        dl.assert_not_called()
+        assert not (tmp_path / "sub").exists()
+        existing = tmp_path / "keep.png"
+        existing.write_bytes(b"old")
+        with pytest.raises(ToolError, match="already exists"):
+            call(mcp, "slides_page_thumbnail", {"presentation": PRES, "page_id": "p1", "save_to": str(existing)})
+        assert existing.read_bytes() == b"old"
+        call(mcp, "slides_page_thumbnail",
+             {"presentation": PRES, "page_id": "p1", "save_to": str(existing), "overwrite": True})
+        assert existing.read_bytes() == PNG
 
 
 def test_thumbnail_rejects_bad_size(api):

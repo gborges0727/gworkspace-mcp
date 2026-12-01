@@ -5,8 +5,9 @@ import anyio
 import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 
-from conftest import add
+from conftest import FAKE_TOKEN, add
 from gworkspace_mcp import context
+from gworkspace_mcp.config import READ_WRITE_SCOPES, Account
 from gworkspace_mcp.server import create_server
 from gworkspace_mcp.tools.docs_outline import find_text, outline, paragraph_text
 
@@ -180,7 +181,7 @@ def test_read_doc_passes_parameters(docs):
     call(mcp, "docs_read", {"doc": f"https://docs.google.com/document/d/{DOC_ID}/edit",
                            "fields": "revisionId", "include_tabs_content": False,
                            "suggestions_view_mode": "PREVIEW_WITHOUT_SUGGESTIONS"})
-    build.assert_called_once_with("docs", "v1", credentials=mock.ANY, cache_discovery=False)
+    build.assert_called_once_with("docs", "v1", http=mock.ANY, cache_discovery=False)
     documents.get.assert_called_once_with(documentId=DOC_ID, includeTabsContent=False,
                                           suggestionsViewMode="PREVIEW_WITHOUT_SUGGESTIONS",
                                           fields="revisionId")
@@ -274,6 +275,21 @@ def test_replace_text_tab_id(docs, tab_id):
     else:
         assert "tabsCriteria" not in req
     assert out["occurrences_changed"] == 3
+
+
+@pytest.mark.parametrize("name,args", [("docs_append_text", {"text": "hi"}),
+                                       ("docs_replace_text", {"find": "a", "replace": "b"})])
+def test_doc_writes_build_link_without_drive(store, name, args):
+    """Reviewer repro: the Drive link lookup failed after the write, so the model retried and duplicated it."""
+    store.save(Account("nodrive", "nd@x.com", False,
+                       {**FAKE_TOKEN, "scopes": [s for s in READ_WRITE_SCOPES if "auth/drive" not in s]},
+                       services=["drive", "docs"]))
+    with mock.patch.object(context, "credentials_for", return_value=mock.MagicMock(valid=True)), \
+            mock.patch.object(context, "build") as build:
+        out = structured(call(create_server(store), name, {"doc": DOC_ID, "account": "nodrive", **args}))
+    assert out["webViewLink"] == f"https://docs.google.com/document/d/{DOC_ID}/edit"
+    assert [c.args[0] for c in build.call_args_list] == ["docs"]
+    assert build.return_value.documents.return_value.batchUpdate.call_count == 1
 
 
 WRITE_CALLS = [

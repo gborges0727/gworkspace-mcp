@@ -46,6 +46,17 @@ def test_paste_query_string_only():
     assert parse_pasted_redirect("?state=abc&code=C1", "abc") == "C1"
 
 
+@pytest.mark.parametrize("pasted", ["localhost:8765/?state=abc&code=C1", "localhost:8765?state=abc&code=C1",
+                                    "  localhost:8765/?code=C1&state=abc&scope=x  "])
+def test_paste_url_without_scheme(pasted):
+    assert parse_pasted_redirect(pasted, "abc") == "C1"
+
+
+def test_paste_url_without_scheme_still_checks_state():
+    with pytest.raises(ValueError, match="state"):
+        parse_pasted_redirect("localhost:8765/?state=evil&code=C1", "abc")
+
+
 def test_paste_state_mismatch():
     with pytest.raises(ValueError, match="state"):
         parse_pasted_redirect("http://localhost:8765/?state=evil&code=C1", "abc")

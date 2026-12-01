@@ -6,10 +6,9 @@ from .docs_outline import find_text, outline
 SUGGESTIONS_VIEW_MODES = ("SUGGESTIONS_INLINE", "PREVIEW_SUGGESTIONS_ACCEPTED", "PREVIEW_WITHOUT_SUGGESTIONS")
 
 
-def _link(ctx, account, doc_id: str) -> str | None:
-    return ctx.service(account, "drive").files().get(
-        fileId=doc_id, fields="webViewLink", supportsAllDrives=True
-    ).execute().get("webViewLink")
+def _edit_url(doc_id: str) -> str:
+    """The Docs edit link, built locally so a write never needs a Drive call after it."""
+    return f"https://docs.google.com/document/d/{doc_id}/edit"
 
 
 def write_control(required_revision_id: str | None, target_revision_id: str | None) -> dict | None:
@@ -131,7 +130,7 @@ def register(mcp, ctx):
             documentId=doc_id,
             body={"requests": [{"insertText": {"text": text, "endOfSegmentLocation": location}}]},
         ).execute()
-        return {"appended_chars": len(text), "webViewLink": _link(ctx, account, doc_id)}
+        return {"appended_chars": len(text), "webViewLink": _edit_url(doc_id)}
 
     @ctx.tool(mcp, writes=True)
     def docs_replace_text(doc: str, find: str, replace: str, match_case: bool = True,
@@ -150,4 +149,4 @@ def register(mcp, ctx):
             documentId=doc_id, body={"requests": [{"replaceAllText": request}]},
         ).execute()
         changed = resp.get("replies", [{}])[0].get("replaceAllText", {}).get("occurrencesChanged", 0)
-        return {"occurrences_changed": changed, "webViewLink": _link(ctx, account, doc_id)}
+        return {"occurrences_changed": changed, "webViewLink": _edit_url(doc_id)}

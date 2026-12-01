@@ -3,7 +3,7 @@
 import argparse
 import sys
 
-from .config import NEEDS_DRIVE, SERVICES, ConfigError, Store, parse_services, validate_label
+from .config import CLI, NEEDS_DRIVE, SERVICES, ConfigError, Store, parse_services, validate_label
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -28,14 +28,41 @@ def _parser() -> argparse.ArgumentParser:
     return p
 
 
+def _revoke_replaced(old, new, auth) -> None:
+    """Revoke the token of an account that `accounts add --force` just replaced.
+
+    Revoking is best effort, so a failure is reported and the command still succeeds.
+    Google revokes the whole grant for a user and OAuth client, so revoking the old
+    token of the same Google user would also cut off the token just saved. When the
+    emails match, or either is unknown, the old token is left alone. Google drops a
+    refresh token that goes unused for six months.
+    """
+    old_value = old and (old.token.get("refresh_token") or old.token.get("token"))
+    if not old_value or old_value == (new.token.get("refresh_token") or new.token.get("token")):
+        return
+    if not (old.email and new.email) or old.email.lower() == new.email.lower():
+        return
+    if auth.revoke(old.token):
+        print(f"Revoked the old token for {old.email}, which this sign-in replaced.")
+    else:
+        print(f"Revoking the old token for {old.email} at Google failed, so revoke access at "
+              "https://myaccount.google.com/permissions if needed.")
+
+
 def _accounts(args, store: Store) -> None:
     from . import auth
 
     if args.action == "add":
         label = validate_label(args.label)
         services, drive_added = parse_services(args.services)
-        if store.account_path(label).exists() and not args.force:
-            raise ConfigError(f"Account '{label}' already exists. Pass --force to replace it.")
+        old = None
+        if store.account_path(label).exists():
+            if not args.force:
+                raise ConfigError(f"Account '{label}' already exists. Pass --force to replace it.")
+            try:
+                old = store.load(label)
+            except ConfigError:
+                old = None  # an unreadable file holds no token we could revoke
         if drive_added:
             print(f"Added drive to the services, because the {', '.join(NEEDS_DRIVE)} tools "
                   "use Drive for links and folder moves.")
@@ -44,6 +71,7 @@ def _accounts(args, store: Store) -> None:
         except ValueError as e:
             raise ConfigError(str(e)) from None
         print(f"\nSigned in as {account.email}. Saved account '{label}'.")
+        _revoke_replaced(old, account, auth)
         missing = [s for s in account.services if account.token.get("scopes") and not account.granted(s)]
         if missing:
             print(f"Google did not grant access to {', '.join(missing)}, so those tools will fail "
@@ -52,7 +80,7 @@ def _accounts(args, store: Store) -> None:
         default = store.default()
         accounts = store.accounts()
         if not accounts:
-            print("No accounts. Run 'gworkspace-mcp accounts add <label>'.")
+            print(f"No accounts. Run '{CLI} accounts add <label>'.")
         for a in accounts:
             mode = "read-only" if a.read_only else "read-write"
             send = "can send" if a.can_send else "no-send"

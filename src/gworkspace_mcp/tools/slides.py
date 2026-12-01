@@ -1,8 +1,6 @@
 """Google Slides tools: read, outline, thumbnail, batch update, replace text, create."""
 
-import os
 import urllib.request
-from pathlib import Path
 
 from mcp.server.mcpserver import Image
 
@@ -19,16 +17,6 @@ def _download(url: str) -> bytes:
         raise ValueError(f"Refusing to download a non-HTTPS thumbnail URL: {url!r}")
     with urllib.request.urlopen(url, timeout=DOWNLOAD_TIMEOUT) as resp:  # noqa: S310
         return resp.read()
-
-
-def _save_path(save_to: str, page_id: str) -> Path:
-    path = Path(os.path.expanduser(save_to))
-    if path.is_dir() or save_to.endswith(("/", os.sep)):
-        path.mkdir(parents=True, exist_ok=True)
-        path = path / f"{page_id}.png"
-    else:
-        path.parent.mkdir(parents=True, exist_ok=True)
-    return path
 
 
 def _edit_url(presentation_id: str) -> str:
@@ -88,25 +76,31 @@ def register(mcp, ctx):
 
     @ctx.tool(mcp)
     def slides_page_thumbnail(presentation: str, page_id: str, size: str = "LARGE",
-                                  save_to: str | None = None, account: str | None = None) -> Image:
+                                  save_to: str | None = None, overwrite: bool = False,
+                                  account: str | None = None) -> Image:
         """Render one Google Slides slide as a PNG image you can look at.
 
         `size` is LARGE (1600px wide), MEDIUM (800px) or SMALL (200px). With
-        `save_to` (a local file path, or a directory to write <page_id>.png into;
-        ~ is expanded) the PNG is also written to disk. `page_id` is the slide
+        `save_to` (a local file path, or an existing folder to write <page_id>.png
+        into; ~ is expanded) the PNG is also written to disk. The folder must exist. An
+        existing file is kept and the call fails unless `overwrite` is true. Hidden
+        files and folders in the home folder (~/.ssh, ~/.config and the like) and this
+        server's config folder are refused, and when the user set
+        GWORKSPACE_MCP_FILE_ROOTS only those folders are allowed. `page_id` is the slide
         objectId from slides_outline. `presentation` is an ID or URL.
         `account` is a label or email from accounts_list.
         """
         size = size.upper()
         if size not in THUMBNAIL_SIZES:
             raise ValueError(f"size must be one of {', '.join(THUMBNAIL_SIZES)}, not {size!r}")
+        path = ctx.local_write_path(save_to, f"{page_id}.png") if save_to else None
         thumb = presentations(account).pages().getThumbnail(
             presentationId=resolve_file_id(presentation), pageObjectId=page_id,
             thumbnailProperties_thumbnailSize=size, thumbnailProperties_mimeType="PNG",
         ).execute()
         data = _download(thumb["contentUrl"])
-        if save_to:
-            _save_path(save_to, page_id).write_bytes(data)
+        if path:
+            ctx.write_local_file(path, data, overwrite)
         return Image(data=data, format="png")
 
     @ctx.tool(mcp, writes=True)

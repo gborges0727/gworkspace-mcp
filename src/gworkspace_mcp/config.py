@@ -1,8 +1,10 @@
 """Config home, OAuth client secret location, and the per-account files."""
 
+import contextlib
 import json
 import os
 import re
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -21,6 +23,8 @@ API_SCOPES = {
     "calendar": ("https://www.googleapis.com/auth/calendar",
                  "https://www.googleapis.com/auth/calendar.readonly"),
 }
+# The command users run to manage accounts. uvx works for every install.
+CLI = "uvx gworkspace-accounts-mcp"
 # Services an account can be signed in for, in display order.
 SERVICES = tuple(API_SCOPES)
 # Docs, Sheets and Slides tools call Drive for links and folder moves.
@@ -84,11 +88,24 @@ def private_dir(path: Path) -> Path:
 
 
 def write_private_json(path: Path, data: dict) -> None:
+    """Write data as JSON readable only by the owner, replacing path in one step.
+
+    The JSON goes to a temp file in the same folder first, so a reader never sees a
+    half-written file and a failed write leaves the old file in place.
+    """
     private_dir(path.parent)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        json.dump(data, f, indent=2)
-    os.chmod(path, 0o600)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(data, f, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
 
 
 @dataclass
@@ -124,7 +141,7 @@ class Account:
         read_only = self.read_only if read_only is None else read_only
         no_send = self.no_send if no_send is None else no_send
         names = ",".join(services or self.services or SERVICES)
-        cmd = f"gworkspace-mcp accounts add {self.label} --force --services {names}"
+        cmd = f"{CLI} accounts add {self.label} --force --services {names}"
         return cmd + (" --read-only" if read_only else "") + (" --no-send" if no_send else "")
 
     def public(self, default: str | None) -> dict:
@@ -211,7 +228,7 @@ class Store:
     def resolve(self, name: str | None) -> Account:
         """Pick an account by label or email, else the default, else the only one."""
         labels = self.labels()
-        available = ", ".join(labels) or "none (run 'gworkspace-mcp accounts add <label>')"
+        available = ", ".join(labels) or f"none (run '{CLI} accounts add <label>')"
         if name:
             key = name.strip().lower()
             if key in labels:
@@ -226,5 +243,5 @@ class Store:
         if len(labels) == 1:
             return self.load(labels[0])
         if not labels:
-            raise ConfigError("No Google accounts are set up. Run 'gworkspace-mcp accounts add <label>'.")
+            raise ConfigError(f"No Google accounts are set up. Run '{CLI} accounts add <label>'.")
         raise ConfigError(f"Several accounts exist and none is the default. Pass account as one of: {available}.")

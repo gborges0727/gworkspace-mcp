@@ -2,7 +2,6 @@
 
 import base64
 from email.utils import formataddr
-from pathlib import Path
 
 from googleapiclient.errors import HttpError
 from mcp.server.mcpserver import Image
@@ -40,7 +39,10 @@ COMPOSE_DOC = """
         alternative, or a text rendering of the HTML is used when `body` is omitted.
         `attachments` is a list of {"path": local file} (preferred) or
         {"content_base64": ..., "filename": ...}, each with optional "filename",
-        "mime_type" and "inline": true. An inline image shows in html_body as
+        "mime_type" and "inline": true. A "path" may not be a hidden file or inside a
+        hidden folder in the home folder (~/.ssh, ~/.config and the like) or this
+        server's config folder, and when the user set GWORKSPACE_MCP_FILE_ROOTS it must
+        be inside one of those folders. An inline image shows in html_body as
         <img src="cid:att0">, where the number is its 0-based position in the list.
         Attachments may total 25 MB; for larger files share a Drive link instead.
         `reply_to_message_id` threads the message as a reply to that message.
@@ -163,7 +165,7 @@ def register(mcp, ctx):
                 attachments=None, from_address=None, include_signature=False, entries=None,
                 prefer=(), in_reply_to=None, references=None, text_suffix="", html_suffix="",
                 extra_attachments=None) -> str:
-        loaded = gm.load_attachments(attachments) + list(extra_attachments or [])
+        loaded = gm.load_attachments(attachments, ctx.local_read_path) + list(extra_attachments or [])
         gm.check_size(loaded)
         sender = signature = None
         if from_address or include_signature or prefer:
@@ -414,7 +416,8 @@ def register(mcp, ctx):
 
     @ctx.tool(mcp)
     def gmail_read_attachment(message_id: str, attachment_id: str | None = None, filename: str | None = None,
-                        save_to: str | None = None, as_text: bool = True, account: str | None = None):
+                        save_to: str | None = None, as_text: bool = True, overwrite: bool = False,
+                        account: str | None = None):
         """Read or save one attachment of a Gmail message.
 
         Pick the attachment by `attachment_id` (or its `partId`) or by `filename`, both
@@ -422,12 +425,17 @@ def register(mcp, ctx):
         message's attachments instead.
         With `save_to` (a path on this machine, ~ expanded; an existing folder means the
         attachment's filename inside it) the bytes are written there and path and bytes
-        come back. Otherwise, with `as_text` true, PDF, Word, Excel, PowerPoint and text
+        come back. The folder must exist. An existing file is kept and the call fails
+        unless `overwrite` is true. Hidden files and folders in the home folder (~/.ssh,
+        ~/.config and the like) and this server's config folder are refused, and when
+        the user set GWORKSPACE_MCP_FILE_ROOTS only those folders are allowed. Otherwise, with `as_text` true, PDF, Word, Excel, PowerPoint and text
         files come back as text, and PNG, JPEG, GIF and WebP images come back as an image.
         Other types need `save_to`. With `as_text` false and no `save_to`, files up to
         1 MB come back as base64. Attachments over 25 MB are refused.
         `account` is a label or email from accounts_list.
         """
+        if save_to:
+            ctx.local_write_path(save_to, "attachment")  # refuse a bad path before any Google call
         svc = gmail(account)
         msg = users(svc).messages().get(userId="me", id=message_id, format="full").execute()
         atts = walk(msg.get("payload") or {})["attachments"]
@@ -461,12 +469,8 @@ def register(mcp, ctx):
         name = match["filename"] or "attachment"
         info = {"filename": name, "mimeType": match["mimeType"]}
         if save_to:
-            path = Path(save_to).expanduser()
-            if path.is_dir():
-                path = path / safe_name(name, "attachment")
-            if not path.parent.is_dir():
-                raise ValueError(f"The folder {path.parent} does not exist.")
-            path.write_bytes(data)
+            path = ctx.local_write_path(save_to, safe_name(name, "attachment"))
+            ctx.write_local_file(path, data, overwrite)
             return {"path": str(path), "bytes": len(data), **info}
         kind = dc.effective_mime((match["mimeType"] or "").lower(), name)
         if not as_text:
@@ -673,7 +677,7 @@ def register(mcp, ctx):
         if not as_draft:
             ctx.require_send(account)
         require_recipients(to, cc, bcc)
-        new_attachments = gm.load_attachments(attachments)
+        new_attachments = gm.load_attachments(attachments, ctx.local_read_path)
         svc = gmail(account)
         orig = users(svc).messages().get(userId="me", id=message_id, format="full").execute()
         h = headers_of(orig.get("payload") or {})

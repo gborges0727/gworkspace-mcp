@@ -86,7 +86,7 @@ class Google:
             {"sendAsEmail": "alias@llc.com", "displayName": "Alias", "signature": ""},
         ]}
 
-    def __call__(self, api, version, credentials=None, cache_discovery=False):
+    def __call__(self, api, version, **kwargs):
         self.built.append(api)
         return self.gmail
 
