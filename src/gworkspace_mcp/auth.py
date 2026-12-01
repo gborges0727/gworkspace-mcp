@@ -11,7 +11,7 @@ from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 
-from .config import Account, ConfigError, Store, all_scopes
+from .config import SERVICES, Account, ConfigError, Store, all_scopes
 
 REDIRECT_URI = "http://localhost:8765/"
 REVOKE_URL = "https://oauth2.googleapis.com/revoke"
@@ -48,8 +48,12 @@ def fetch_email(creds: Credentials) -> str | None:
     return svc.userinfo().get().execute().get("email")
 
 
-def sign_in(store: Store, label: str, read_only: bool, read=input, out=print) -> Account:
-    """Interactive sign-in that needs no browser or listener on this machine."""
+def sign_in(store: Store, label: str, read_only: bool, read=input, out=print, *,
+            services=SERVICES, no_send: bool = False) -> Account:
+    """Interactive sign-in that needs no browser or listener on this machine.
+
+    Requests the identity scopes plus one scope per service in `services`.
+    """
     from google_auth_oauthlib.flow import Flow
 
     # Google may return extra or reordered scopes, which oauthlib would reject.
@@ -60,12 +64,13 @@ def sign_in(store: Store, label: str, read_only: bool, read=input, out=print) ->
             "client JSON from Google Cloud Console and put it there, or set GWORKSPACE_MCP_CLIENT_SECRET."
         )
     flow = Flow.from_client_secrets_file(
-        str(store.client_secret), scopes=all_scopes(read_only),
+        str(store.client_secret), scopes=all_scopes(read_only, services),
         redirect_uri=REDIRECT_URI, autogenerate_code_verifier=True,
     )
     url, state = flow.authorization_url(access_type="offline", prompt="consent")
     mode = "read-only" if read_only else "read-write"
-    out(f"Adding account '{label}' ({mode}).\n")
+    send = ", no-send" if no_send and not read_only else ""
+    out(f"Adding account '{label}' ({mode}{send}) for {', '.join(services)}.\n")
     out("1. Open this URL on any device and approve access:\n")
     out(url + "\n")
     out("2. The browser then fails to load a localhost page. That is expected.")
@@ -77,7 +82,8 @@ def sign_in(store: Store, label: str, read_only: bool, read=input, out=print) ->
     # Record what Google granted, which can be less than asked under granular consent.
     if creds.granted_scopes:
         token["scopes"] = list(creds.granted_scopes)
-    account = Account(label, fetch_email(creds), read_only, token)
+    account = Account(label, fetch_email(creds), read_only, token,
+                      services=list(services), no_send=no_send)
     store.save(account)
     return account
 

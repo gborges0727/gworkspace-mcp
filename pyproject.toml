@@ -1,12 +1,12 @@
 [project]
 name = "gworkspace-accounts-mcp"
 version = "0.1.0"
-description = "Local MCP server for Google Docs, Drive, Sheets and Slides across several Google accounts"
+description = "Local MCP server for Google Drive, Docs, Sheets, Slides, Gmail and Calendar across several Google accounts"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.12"
-keywords = ["mcp", "google-workspace", "google-docs", "google-drive", "google-sheets", "google-slides", "model-context-protocol"]
+keywords = ["mcp", "google-workspace", "google-docs", "google-drive", "google-sheets", "google-slides", "gmail", "google-calendar", "model-context-protocol"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Environment :: Console",

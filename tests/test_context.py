@@ -7,10 +7,10 @@ from httplib2 import Response
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from conftest import add
+from conftest import FAKE_TOKEN, add
 from gworkspace_mcp import context
 from gworkspace_mcp.auth import AuthError
-from gworkspace_mcp.config import ConfigError
+from gworkspace_mcp.config import Account, ConfigError
 from gworkspace_mcp.context import Context, http_error_message
 
 DRIVE_RW = "https://www.googleapis.com/auth/drive"
@@ -81,3 +81,81 @@ def test_tool_decorator_converts_errors(store):
     import anyio
     with pytest.raises(ToolError, match="403: Insufficient permissions"):
         anyio.run(mcp.call_tool, "boom", {})
+
+
+def test_service_refuses_api_the_account_lacks(store):
+    store.save(Account("llc", "me@llc.com", False, {**FAKE_TOKEN, "scopes": [DRIVE_RW]},
+                       services=["drive"], no_send=True))
+    ctx = Context(store)
+    with mock.patch.object(context, "credentials_for") as creds, mock.patch.object(context, "build") as build:
+        with pytest.raises(AuthError) as err:
+            ctx.service("llc", "gmail")
+        build.assert_not_called()
+        creds.assert_not_called()
+    msg = str(err.value)
+    assert "not set up for gmail" in msg and "its services: drive" in msg
+    assert "'gworkspace-mcp accounts add llc --force --services drive,gmail --no-send'" in msg
+
+
+def test_service_names_fix_when_scope_not_granted(store):
+    store.save(Account("llc", "me@llc.com", True, {**FAKE_TOKEN, "scopes": [DRIVE_RO]},
+                       services=["drive", "calendar"]))
+    with mock.patch.object(context, "credentials_for"), mock.patch.object(context, "build"):
+        with pytest.raises(AuthError, match="not granted access to the calendar API") as err:
+            Context(store).service("llc", "calendar")
+    assert "accounts add llc --force --services drive,calendar --read-only'" in str(err.value)
+
+
+def test_new_apis_have_versions():
+    assert context.DEFAULT_VERSIONS["gmail"] == "v1"
+    assert context.DEFAULT_VERSIONS["calendar"] == "v3"
+
+
+def test_require_send(store):
+    add(store, "llc", "me@llc.com")
+    add(store, "personal", "me@gmail.com", read_only=True)
+    store.save(Account("quiet", "me@quiet.com", False, dict(FAKE_TOKEN), services=["gmail"], no_send=True))
+    ctx = Context(store)
+    assert ctx.require_send("llc").label == "llc"
+    with pytest.raises(ConfigError) as err:
+        ctx.require_send("quiet")
+    msg = str(err.value)
+    assert msg.startswith("Account 'quiet' is set to no-send, so this tool cannot send email. Save a draft instead")
+    assert "'gworkspace-mcp accounts add quiet --force --services gmail'" in msg
+    with pytest.raises(ConfigError, match="read-only") as err:
+        ctx.require_send("personal")
+    assert "--services drive,docs,sheets,slides,gmail,calendar'" in str(err.value)
+
+
+def test_sends_tool_refuses_no_send_before_google(store):
+    import anyio
+    store.save(Account("quiet", "me@quiet.com", False, dict(FAKE_TOKEN), services=["gmail"], no_send=True))
+    add(store, "llc", "me@llc.com")
+    mcp, ctx = MCPServer("t"), Context(store)
+    ran = []
+
+    @ctx.tool(mcp, sends=True)
+    def send_it(to: str, account: str | None = None) -> str:
+        ran.append(account)
+        ctx.service(account, "gmail")
+        return "sent"
+
+    assert ctx.send_tools == {"send_it"} and ctx.write_tools == {"send_it"}
+    with mock.patch.object(context, "build") as build, mock.patch.object(context, "credentials_for") as creds:
+        with pytest.raises(ToolError, match="no-send"):
+            anyio.run(mcp.call_tool, "send_it", {"to": "x@y.com", "account": "quiet"})
+        build.assert_not_called()
+        creds.assert_not_called()
+        assert ran == []
+        anyio.run(mcp.call_tool, "send_it", {"to": "x@y.com", "account": "llc"})
+    assert ran == ["llc"]
+
+
+def test_writes_tool_is_not_a_send_tool(store):
+    mcp, ctx = MCPServer("t"), Context(store)
+
+    @ctx.tool(mcp, writes=True)
+    def save_draft(account: str | None = None) -> str:
+        return "ok"
+
+    assert ctx.write_tools == {"save_draft"} and ctx.send_tools == set()

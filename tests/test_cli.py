@@ -1,3 +1,4 @@
+import json
 from unittest import mock
 
 import pytest
@@ -5,7 +6,7 @@ import pytest
 from conftest import add
 from gworkspace_mcp import auth
 from gworkspace_mcp.__main__ import main
-from gworkspace_mcp.config import Account
+from gworkspace_mcp.config import API_SCOPES, IDENTITY_SCOPES, SERVICES, Account
 
 
 def test_list(store, capsys):
@@ -14,8 +15,8 @@ def test_list(store, capsys):
     store.set_default("llc")
     main(["accounts", "list"])
     out = capsys.readouterr().out
-    assert "llc\tme@llc.com\tread-write (default)" in out
-    assert "personal\tme@gmail.com\tread-only" in out
+    assert "llc\tme@llc.com\tread-write, can send\tdrive,docs,sheets,slides,gmail,calendar (default)" in out
+    assert "personal\tme@gmail.com\tread-only, no-send\tdrive,docs,sheets,slides,gmail,calendar\n" in out
     assert "fake-refresh" not in out and "fake-access" not in out
 
 
@@ -66,7 +67,7 @@ def test_add_with_force_and_read_only(store, capsys):
     fake = Account("llc", "new@llc.com", True, {})
     with mock.patch.object(auth, "sign_in", return_value=fake) as sign_in:
         main(["accounts", "add", "llc", "--read-only", "--force"])
-    sign_in.assert_called_once_with(mock.ANY, "llc", True)
+    sign_in.assert_called_once_with(mock.ANY, "llc", True, services=list(SERVICES), no_send=False)
     assert "Signed in as new@llc.com" in capsys.readouterr().out
 
 
@@ -89,3 +90,92 @@ def test_sign_in_flow_writes_account(store, tmp_path):
     loaded = store.load("llc")
     assert (loaded.email, loaded.read_only, loaded.token) == ("me@llc.com", False, {"refresh_token": "r", "scopes": []})
     assert account.label == "llc"
+
+
+def test_list_shows_services_and_no_send(store, capsys):
+    store.save(Account("mail", "me@mail.com", False, {"scopes": []}, services=["gmail"], no_send=True))
+    main(["accounts", "list"])
+    assert "mail\tme@mail.com\tread-write, no-send\tgmail\n" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("value,services,added", [
+    ("gmail,calendar", ["gmail", "calendar"], False),
+    (" Calendar , gmail,gmail", ["gmail", "calendar"], False),
+    ("sheets", ["drive", "sheets"], True),
+    ("slides,gmail,docs", ["drive", "docs", "slides", "gmail"], True),
+    ("drive,docs", ["drive", "docs"], False),
+])
+def test_add_services_parsing(store, capsys, value, services, added):
+    with mock.patch.object(auth, "sign_in", return_value=Account("llc", "me@llc.com", False, {})) as sign_in:
+        main(["accounts", "add", "llc", "--services", value])
+    sign_in.assert_called_once_with(mock.ANY, "llc", False, services=services, no_send=False)
+    assert ("Added drive" in capsys.readouterr().out) is added
+
+
+@pytest.mark.parametrize("value,phrase", [("gmail,mail", "Unknown service 'mail'"), (" , ", "No services")])
+def test_add_rejects_bad_services(store, value, phrase):
+    with mock.patch.object(auth, "sign_in") as sign_in:
+        with pytest.raises(SystemExit, match=phrase):
+            main(["accounts", "add", "llc", "--services", value])
+        sign_in.assert_not_called()
+
+
+def test_add_no_send_passed_through(store):
+    with mock.patch.object(auth, "sign_in", return_value=Account("llc", "me@llc.com", False, {})) as sign_in:
+        main(["accounts", "add", "llc", "--no-send", "--services", "gmail"])
+    sign_in.assert_called_once_with(mock.ANY, "llc", False, services=["gmail"], no_send=True)
+
+
+def test_add_warns_when_google_grants_less(store, capsys):
+    granted = Account("llc", "me@llc.com", False, {"scopes": [API_SCOPES["gmail"][0]]},
+                      services=["gmail", "calendar"])
+    with mock.patch.object(auth, "sign_in", return_value=granted):
+        main(["accounts", "add", "llc", "--services", "gmail,calendar"])
+    out = capsys.readouterr().out
+    assert "did not grant access to calendar" in out
+    assert "accounts add llc --force --services gmail,calendar" in out
+
+
+def fake_flow(scopes):
+    flow = mock.MagicMock()
+    flow.authorization_url.return_value = ("https://accounts.google.com/o/oauth2/auth?x", "st8")
+    flow.credentials.to_json.return_value = '{"refresh_token": "r", "scopes": []}'
+    flow.credentials.granted_scopes = scopes
+    return flow
+
+
+@pytest.mark.parametrize("read_only,no_send", [(False, True), (True, False)])
+def test_sign_in_requests_only_chosen_scopes(store, read_only, no_send):
+    store.client_secret.write_text("{}")
+    flow = fake_flow(None)
+    with mock.patch("google_auth_oauthlib.flow.Flow.from_client_secrets_file", return_value=flow) as fcs, \
+            mock.patch.object(auth, "fetch_email", return_value="me@llc.com"):
+        auth.sign_in(store, "llc", read_only, read=lambda _: "C0DE", out=lambda *_: None,
+                     services=["drive", "gmail"], no_send=no_send)
+    i = 1 if read_only else 0
+    assert fcs.call_args.kwargs["scopes"] == IDENTITY_SCOPES + [API_SCOPES["drive"][i], API_SCOPES["gmail"][i]]
+    data = json.loads(store.account_path("llc").read_text())
+    assert (data["services"], data["no_send"], data["read_only"]) == (["drive", "gmail"], no_send, read_only)
+    loaded = store.load("llc")
+    assert (loaded.services, loaded.no_send) == (["drive", "gmail"], no_send)
+
+
+def test_sign_in_defaults_to_all_services(store):
+    store.client_secret.write_text("{}")
+    flow = fake_flow(None)
+    with mock.patch("google_auth_oauthlib.flow.Flow.from_client_secrets_file", return_value=flow) as fcs, \
+            mock.patch.object(auth, "fetch_email", return_value="me@llc.com"):
+        auth.sign_in(store, "llc", False, read=lambda _: "C0DE", out=lambda *_: None)
+    assert fcs.call_args.kwargs["scopes"] == IDENTITY_SCOPES + [API_SCOPES[s][0] for s in SERVICES]
+    assert store.load("llc").services == list(SERVICES)
+
+
+def test_old_account_file_derives_services_from_scopes(store):
+    drive_rw, docs_ro = API_SCOPES["drive"][0], API_SCOPES["docs"][1]
+    path = store.account_path("old")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"label": "old", "email": "me@old.com", "read_only": False,
+                                "token": {"scopes": ["openid", drive_rw, docs_ro]}}))
+    loaded = store.load("old")
+    assert loaded.services == ["drive", "docs"]
+    assert loaded.no_send is False and loaded.can_send

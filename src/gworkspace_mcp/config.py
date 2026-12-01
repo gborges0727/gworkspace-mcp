@@ -16,7 +16,15 @@ API_SCOPES = {
                "https://www.googleapis.com/auth/spreadsheets.readonly"),
     "slides": ("https://www.googleapis.com/auth/presentations",
                "https://www.googleapis.com/auth/presentations.readonly"),
+    "gmail": ("https://www.googleapis.com/auth/gmail.modify",
+              "https://www.googleapis.com/auth/gmail.readonly"),
+    "calendar": ("https://www.googleapis.com/auth/calendar",
+                 "https://www.googleapis.com/auth/calendar.readonly"),
 }
+# Services an account can be signed in for, in display order.
+SERVICES = tuple(API_SCOPES)
+# Docs, Sheets and Slides tools call Drive for links and folder moves.
+NEEDS_DRIVE = ("docs", "sheets", "slides")
 READ_WRITE_SCOPES = [rw for rw, _ in API_SCOPES.values()]
 READ_ONLY_SCOPES = [ro for _, ro in API_SCOPES.values()]
 IDENTITY_SCOPES = ["openid", "https://www.googleapis.com/auth/userinfo.email"]
@@ -31,8 +39,33 @@ def api_scopes(read_only: bool) -> list[str]:
     return READ_ONLY_SCOPES if read_only else READ_WRITE_SCOPES
 
 
-def all_scopes(read_only: bool) -> list[str]:
-    return IDENTITY_SCOPES + api_scopes(read_only)
+def all_scopes(read_only: bool, services=SERVICES) -> list[str]:
+    """Return the identity scopes plus one scope per service, read-only or read-write."""
+    return IDENTITY_SCOPES + [API_SCOPES[s][1 if read_only else 0] for s in services]
+
+
+def parse_services(value: str) -> tuple[list[str], bool]:
+    """Parse a comma-separated service list into (services in SERVICES order, drive_added).
+
+    Adds drive when docs, sheets or slides is chosen without it.
+    """
+    names = {n.strip().lower() for n in value.split(",") if n.strip()}
+    unknown = sorted(names - set(SERVICES))
+    if unknown:
+        raise ConfigError(f"Unknown service {', '.join(map(repr, unknown))}. "
+                          f"Choose from: {','.join(SERVICES)}.")
+    if not names:
+        raise ConfigError(f"No services given. Choose from: {','.join(SERVICES)}.")
+    drive_added = "drive" not in names and bool(names & set(NEEDS_DRIVE))
+    if drive_added:
+        names.add("drive")
+    return [s for s in SERVICES if s in names], drive_added
+
+
+def services_from_scopes(scopes) -> list[str]:
+    """Derive services from granted scopes, for account files that predate `services`."""
+    granted = set(scopes or [])
+    return [s for s in SERVICES if granted & set(API_SCOPES[s])]
 
 
 def validate_label(label: str) -> str:
@@ -65,9 +98,38 @@ class Account:
     read_only: bool
     token: dict = field(repr=False)
     mtime: float = 0.0
+    # None means derive from the token's granted scopes (account files from before services).
+    services: list[str] | None = None
+    no_send: bool = False
+
+    def __post_init__(self):
+        if self.services is None:
+            self.services = services_from_scopes(self.token.get("scopes"))
+        else:
+            self.services = [s for s in SERVICES if s in self.services]
+
+    @property
+    def can_send(self) -> bool:
+        """False for no-send accounts. A read-only account cannot send either."""
+        return not (self.no_send or self.read_only)
+
+    def granted(self, api: str) -> bool:
+        """True when the token holds a scope that covers api for this account's mode."""
+        rw, ro = API_SCOPES[api]
+        scopes = set(self.token.get("scopes") or [])
+        return rw in scopes or (self.read_only and ro in scopes)
+
+    def add_command(self, services=None, read_only: bool | None = None, no_send: bool | None = None) -> str:
+        """The `accounts add --force` command that re-creates this account, with any changes given."""
+        read_only = self.read_only if read_only is None else read_only
+        no_send = self.no_send if no_send is None else no_send
+        names = ",".join(services or self.services or SERVICES)
+        cmd = f"gworkspace-mcp accounts add {self.label} --force --services {names}"
+        return cmd + (" --read-only" if read_only else "") + (" --no-send" if no_send else "")
 
     def public(self, default: str | None) -> dict:
         return {"label": self.label, "email": self.email, "read_only": self.read_only,
+                "services": list(self.services), "no_send": not self.can_send,
                 "default": self.label == default}
 
 
@@ -103,13 +165,15 @@ class Store:
         except (OSError, ValueError) as e:
             raise ConfigError(f"Cannot read account file {path}: {e}") from None
         return Account(label, data.get("email"), bool(data.get("read_only")),
-                       data.get("token") or {}, mtime)
+                       data.get("token") or {}, mtime, data.get("services"),
+                       bool(data.get("no_send")))
 
     def save(self, account: Account) -> None:
         path = self.account_path(account.label)
         private_dir(self.home)
         write_private_json(path, {"label": account.label, "email": account.email,
-                                  "read_only": account.read_only, "token": account.token})
+                                  "read_only": account.read_only, "services": account.services,
+                                  "no_send": account.no_send, "token": account.token})
         account.mtime = path.stat().st_mtime
 
     def labels(self) -> list[str]:

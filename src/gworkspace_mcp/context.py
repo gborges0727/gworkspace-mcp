@@ -10,15 +10,26 @@ only your own module.
    for any tool that creates, changes, moves, shares or deletes anything.
    ``writes=True`` makes the tool refuse a read-only account before any Google
    call happens. Inside a tool body, ``ctx.require_write(account)`` does the
-   same check by hand.
+   same check by hand. Saving a Gmail draft is a write.
+   A tool that always sends email (``send_message``, say) uses
+   ``@ctx.tool(mcp, sends=True)``. ``sends=True`` implies ``writes=True`` and
+   also refuses a no-send account before any Google call. A read-only account
+   counts as no-send. A tool that sends only sometimes (a reply or forward
+   with an ``as_draft`` flag) registers with ``writes=True`` and calls
+   ``ctx.require_send(account)`` in its body on the sending branch, before any
+   Google call.
 2. Give every tool that touches Google a last parameter
    ``account: str | None = None`` and pass it straight to ``ctx.service``.
    Say in the docstring that it is a label or email from ``list_accounts``.
 3. Get an authed API client with ``ctx.service(account, "drive")``. The API
-   name is one of ``drive``, ``docs``, ``sheets``, ``slides`` (or ``oauth2``).
-   The version defaults to the current one (drive v3, docs v1, sheets v4,
-   slides v1). ``ctx.service`` resolves the account, refreshes its token,
-   checks the token has the scope for that API, and caches the client.
+   name is one of ``drive``, ``docs``, ``sheets``, ``slides``, ``gmail``,
+   ``calendar`` (or ``oauth2``). The version defaults to the current one
+   (drive v3, docs v1, sheets v4, slides v1, gmail v1, calendar v3).
+   ``ctx.service`` resolves the account, checks that the account was set up
+   for that service and its token has the scope, refreshes the token, and
+   caches the client. Each account is set up for only some services
+   (``accounts add --services``), so when the check fails the error names the
+   ``accounts add`` command that adds the service.
 4. Accept files as bare IDs or URLs and turn them into IDs with
    ``resolve_file_id(value)``.
 5. Let errors propagate. ``ctx.tool`` turns ``HttpError`` (through
@@ -62,10 +73,11 @@ from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 from mcp.server.mcpserver.exceptions import ToolError
 
-from .auth import AuthError, credentials_for, reauth_hint
+from .auth import AuthError, credentials_for
 from .config import API_SCOPES, Account, ConfigError, Store
 
-DEFAULT_VERSIONS = {"drive": "v3", "docs": "v1", "sheets": "v4", "slides": "v1", "oauth2": "v2"}
+DEFAULT_VERSIONS = {"drive": "v3", "docs": "v1", "sheets": "v4", "slides": "v1",
+                    "gmail": "v1", "calendar": "v3", "oauth2": "v2"}
 
 _URL_ID = re.compile(
     r"/(?:document|spreadsheets|presentation|file|forms)/(?:u/\d+/)?d/([A-Za-z0-9_-]+)"
@@ -111,8 +123,10 @@ class Context:
         self.store = store
         # label -> (account file mtime, credentials, {"api/version": client})
         self._cache: dict[str, tuple[float, object, dict]] = {}
-        # names of tools registered with writes=True
+        # names of tools registered with writes=True (sends=True tools too)
         self.write_tools: set[str] = set()
+        # names of tools registered with sends=True
+        self.send_tools: set[str] = set()
 
     def account(self, account: str | Account | None) -> Account:
         """Resolve a label, email, or None (default or only account) to an Account."""
@@ -128,15 +142,38 @@ class Context:
             )
         return acct
 
+    def require_send(self, account: str | Account | None) -> Account:
+        """Resolve the account and raise ConfigError if it may not send email.
+
+        No-send accounts and read-only accounts both refuse.
+        """
+        acct = self.account(account)
+        if acct.read_only:
+            raise ConfigError(
+                f"Account '{acct.label}' is read-only, so this tool cannot send email or save drafts. "
+                f"To allow it, run '{acct.add_command(read_only=False, no_send=False)}' (that is, --force without --read-only or --no-send)."
+            )
+        if acct.no_send:
+            raise ConfigError(
+                f"Account '{acct.label}' is set to no-send, so this tool cannot send email. "
+                "Save a draft instead and let the user send it. To allow sending, run "
+                f"'{acct.add_command(no_send=False)}' (that is, --force without --no-send)."
+            )
+        return acct
+
     def service(self, account: str | Account | None, api: str, version: str | None = None):
         """Return a cached, authed googleapiclient Resource for the resolved account."""
         acct = self.account(account)
         if api in API_SCOPES:
-            rw, ro = API_SCOPES[api]
-            granted = set(acct.token.get("scopes") or [])
-            if rw not in granted and (not acct.read_only or ro not in granted):
+            if api not in acct.services:
+                fix = acct.add_command(services=[*acct.services, api])
+                current = ", ".join(acct.services) or "none"
+                raise AuthError(f"Account '{acct.label}' is not set up for {api} (its services: {current}). "
+                                f"Run '{fix}' in a terminal, then retry.")
+            if not acct.granted(api):
                 raise AuthError(f"Account '{acct.label}' was not granted access to the {api} API. "
-                                f"{reauth_hint(acct.label)}")
+                                f"Run '{acct.add_command()}' in a terminal, approve access to "
+                                f"{api}, then retry.")
         cached = self._cache.get(acct.label)
         if cached is None or cached[0] != acct.mtime or not cached[1].valid:
             creds = credentials_for(self.store, acct)
@@ -148,8 +185,13 @@ class Context:
                                    credentials=cached[1], cache_discovery=False)
         return cached[2][key]
 
-    def tool(self, mcp, writes: bool = False, **tool_kwargs):
-        """Decorator that registers fn on mcp with error conversion and the write guard."""
+    def tool(self, mcp, writes: bool = False, sends: bool = False, **tool_kwargs):
+        """Decorator that registers fn on mcp with error conversion and the write and send guards.
+
+        writes=True refuses read-only accounts. sends=True implies writes=True and
+        also refuses no-send accounts. Both checks run before the body.
+        """
+        writes = writes or sends
 
         def decorator(fn):
             sig = inspect.signature(fn)
@@ -160,15 +202,20 @@ class Context:
                     if writes:
                         bound = sig.bind(*args, **kwargs)
                         bound.apply_defaults()
-                        self.require_write(bound.arguments.get("account"))
+                        acct = self.require_write(bound.arguments.get("account"))
+                        if sends:
+                            self.require_send(acct)
                     return fn(*args, **kwargs)
                 except HttpError as e:
                     raise ToolError(http_error_message(e)) from None
                 except (AuthError, ConfigError, ValueError) as e:
                     raise ToolError(str(e)) from None
 
+            name = tool_kwargs.get("name") or fn.__name__
             if writes:
-                self.write_tools.add(tool_kwargs.get("name") or fn.__name__)
+                self.write_tools.add(name)
+            if sends:
+                self.send_tools.add(name)
             return mcp.tool(**tool_kwargs)(wrapper)
 
         return decorator

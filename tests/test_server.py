@@ -109,6 +109,19 @@ def test_list_accounts_tool(store):
     assert "fake-refresh" not in text
 
 
+def test_list_accounts_reports_services_and_no_send(store):
+    add(store, "llc", "me@llc.com")
+    add(store, "personal", "me@gmail.com", read_only=True)
+    store.save(Account("quiet", "me@quiet.com", False, {"scopes": []}, services=["gmail", "calendar"],
+                       no_send=True))
+    result = call(create_server(store), "list_accounts", {})
+    rows = {r["label"]: r for r in result.structured_content["result"]}
+    assert set(rows) == {"llc", "personal", "quiet"}
+    assert rows["llc"]["services"] == ["drive", "docs", "sheets", "slides", "gmail", "calendar"]
+    assert (rows["llc"]["no_send"], rows["personal"]["no_send"], rows["quiet"]["no_send"]) == (False, True, True)
+    assert rows["quiet"]["services"] == ["gmail", "calendar"]
+
+
 @pytest.mark.parametrize("name,args", WRITE_CALLS)
 def test_read_only_blocks_writes_without_api_calls(store, name, args):
     add(store, "personal", "me@gmail.com", read_only=True)
