@@ -1,6 +1,6 @@
 [project]
 name = "gworkspace-accounts-mcp"
-version = "0.1.0"
+version = "1.0.0"
 description = "Local MCP server for Google Drive, Docs, Sheets, Slides, Gmail and Calendar across several Google accounts"
 readme = "README.md"
 license = "MIT"
