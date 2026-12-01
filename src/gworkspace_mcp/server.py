@@ -16,7 +16,8 @@ INSTRUCTIONS = (
     "calendar, or which one the user means. When more than one account exists, pass `account` "
     "explicitly. An account may be set up for only some services, and accounts_list shows "
     "which. Read-only accounts cannot use tools that make changes. Accounts marked no_send "
-    "cannot send email, so save a draft there instead and tell the user it is waiting in Drafts."
+    "cannot send email, so save a draft there instead and tell the user it is waiting in Drafts. "
+    "To add or replace an account, use accounts_add_start and then accounts_add_finish."
 )
 
 

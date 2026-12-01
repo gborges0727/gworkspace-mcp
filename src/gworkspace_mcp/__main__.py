@@ -32,15 +32,9 @@ def _revoke_replaced(old, new, auth) -> None:
     """Revoke the token of an account that `accounts add --force` just replaced.
 
     Revoking is best effort, so a failure is reported and the command still succeeds.
-    Google revokes the whole grant for a user and OAuth client, so revoking the old
-    token of the same Google user would also cut off the token just saved. When the
-    emails match, or either is unknown, the old token is left alone. Google drops a
-    refresh token that goes unused for six months.
+    auth.should_revoke_replaced decides when the old token is revoked.
     """
-    old_value = old and (old.token.get("refresh_token") or old.token.get("token"))
-    if not old_value or old_value == (new.token.get("refresh_token") or new.token.get("token")):
-        return
-    if not (old.email and new.email) or old.email.lower() == new.email.lower():
+    if not auth.should_revoke_replaced(old, new):
         return
     if auth.revoke(old.token):
         print(f"Revoked the old token for {old.email}, which this sign-in replaced.")

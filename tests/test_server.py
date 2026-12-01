@@ -15,8 +15,10 @@ from gworkspace_mcp.context import Context
 from gworkspace_mcp.server import create_server
 from gworkspace_mcp.tools import MODULES, register_all
 
+# Account management tools take no `account` and never touch Google data.
+ACCOUNT_TOOLS = ("accounts_add_finish", "accounts_add_start", "accounts_list")
 EXPECTED = sorted([
-    "accounts_list",
+    *ACCOUNT_TOOLS,
     # Drive (drive.py and comments.py)
     "drive_copy", "drive_create", "drive_create_comment", "drive_download", "drive_get_metadata",
     "drive_get_permissions", "drive_get_shared_drive", "drive_list_comments", "drive_list_recent",
@@ -91,11 +93,14 @@ def call(mcp, name, args):
 
 def test_tool_names_with_no_accounts(store):
     assert sorted(t.name for t in anyio.run(create_server(store).list_tools)) == EXPECTED
+    assert len(EXPECTED) == 73
 
 
 def test_every_google_tool_takes_account(store):
     for t in anyio.run(create_server(store).list_tools):
-        if t.name != "accounts_list":
+        if t.name in ACCOUNT_TOOLS:
+            assert "account" not in t.input_schema["properties"], t.name
+        else:
             assert "account" in t.input_schema["properties"], t.name
 
 
@@ -124,13 +129,13 @@ def test_every_tool_name_carries_its_service_prefix(store):
 def test_write_registry_matches_tool_names(store):
     _, ctx = server_and_context(store)
     for name in EXPECTED:
-        if name == "accounts_list":
+        if name in ACCOUNT_TOOLS:
             continue
         is_write, is_read = has_verb(name, WRITE_VERBS), has_verb(name, READ_VERBS)
         assert is_write != is_read, f"{name} needs exactly one of a write or a read verb"
         assert (name in ctx.write_tools) == is_write, name
         assert (name in ctx.send_tools) == has_verb(name, SEND_VERBS), name
-    assert "accounts_list" not in ctx.write_tools
+    assert not set(ACCOUNT_TOOLS) & ctx.write_tools
     assert ctx.send_tools == {"gmail_send"}
     assert ctx.send_tools <= ctx.write_tools
 

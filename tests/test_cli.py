@@ -128,6 +128,7 @@ def test_sign_in_flow_writes_account(store, tmp_path):
     store.client_secret.write_text("{}")
     flow = mock.MagicMock()
     flow.authorization_url.return_value = ("https://accounts.google.com/o/oauth2/auth?x", "st8")
+    flow.code_verifier = "verifier"
     flow.credentials.to_json.return_value = '{"refresh_token": "r", "scopes": []}'
     with mock.patch("google_auth_oauthlib.flow.Flow.from_client_secrets_file", return_value=flow), \
             mock.patch.object(auth, "fetch_email", return_value="me@llc.com"):
@@ -189,6 +190,7 @@ def fake_flow(scopes):
     flow.authorization_url.return_value = ("https://accounts.google.com/o/oauth2/auth?x", "st8")
     flow.credentials.to_json.return_value = '{"refresh_token": "r", "scopes": []}'
     flow.credentials.granted_scopes = scopes
+    flow.code_verifier = "verifier"
     return flow
 
 

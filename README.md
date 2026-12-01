@@ -49,6 +49,8 @@ The command prints a Google sign-in URL. Open it in a browser on any device and 
 
 This works over SSH and on machines with no browser, because nothing has to listen on `localhost`.
 
+You can also ask Claude to add an account, for example "add my work account". Claude gives you the Google sign-in link. You approve access in your browser. The page then fails to load, the same as with the command. Claude then asks for that page's address, and you paste it into the chat. This works in Claude Desktop, where you have no terminal.
+
 These options limit what an account can do:
 
 - `--services` picks which of `drive`, `docs`, `sheets`, `slides`, `gmail` and `calendar` the account grants. Google asks only for those permissions, and the server refuses the other services' tools for that account. Leaving it out grants all six. Choosing `docs`, `sheets` or `slides` adds `drive` too, because those tools use Drive for links and folder moves.

@@ -33,4 +33,4 @@ async def list_tools(home: Path) -> list[str]:
 def test_stdio_lists_all_tools(tmp_path):
     names = anyio.run(list_tools, tmp_path / "empty-home")
     assert names == EXPECTED
-    assert len(names) == 71
+    assert len(names) == 73
