@@ -50,21 +50,21 @@ def values(build):
 
 
 WRITE_CALLS = [
-    ("update_values", {"spreadsheet": SID, "range": "A1", "values": [[1]]}),
-    ("update_formulas", {"spreadsheet": SID, "range": "A1", "formulas": [["=1"]]}),
-    ("batch_update_values", {"spreadsheet": SID, "data": [{"range": "A1", "values": [[1]]}]}),
-    ("append_values", {"spreadsheet": SID, "range": "A1", "values": [[1]]}),
-    ("clear_values", {"spreadsheet": SID, "ranges": ["A1"]}),
-    ("update_spreadsheet", {"spreadsheet": SID, "requests": [{"addSheet": {}}]}),
-    ("insert_dimension", {"spreadsheet": SID, "sheet_id": 0, "dimension": "ROWS",
+    ("sheets_update_values", {"spreadsheet": SID, "range": "A1", "values": [[1]]}),
+    ("sheets_update_formulas", {"spreadsheet": SID, "range": "A1", "formulas": [["=1"]]}),
+    ("sheets_batch_update_values", {"spreadsheet": SID, "data": [{"range": "A1", "values": [[1]]}]}),
+    ("sheets_append_values", {"spreadsheet": SID, "range": "A1", "values": [[1]]}),
+    ("sheets_clear_values", {"spreadsheet": SID, "ranges": ["A1"]}),
+    ("sheets_batch_update", {"spreadsheet": SID, "requests": [{"addSheet": {}}]}),
+    ("sheets_insert_dimension", {"spreadsheet": SID, "sheet_id": 0, "dimension": "ROWS",
                           "start_index": 0, "end_index": 1}),
-    ("create_spreadsheet", {"title": "t"}),
+    ("sheets_create", {"title": "t"}),
 ]
 
 
 def test_every_tool_is_registered_and_takes_account(store):
     tools = {t.name: t for t in anyio.run(make_server(store).list_tools)}
-    expected = {name for name, _ in WRITE_CALLS} | {"get_spreadsheet", "get_values", "a1_to_grid_range"}
+    expected = {name for name, _ in WRITE_CALLS} | {"sheets_get", "sheets_get_values", "sheets_a1_to_grid_range"}
     assert set(tools) == expected
     for t in tools.values():
         assert "account" in t.input_schema["properties"], t.name
@@ -84,7 +84,7 @@ def test_read_only_refuses_writes_without_api_calls(store, name, args):
 def test_get_spreadsheet_default_fields_and_url(api):
     mcp, build = api
     spreadsheets(build).get.return_value.execute.return_value = {"spreadsheetId": SID}
-    call(mcp, "get_spreadsheet", {"spreadsheet": URL})
+    call(mcp, "sheets_get", {"spreadsheet": URL})
     build.assert_called_once_with("sheets", "v4", credentials=mock.ANY, cache_discovery=False)
     kwargs = spreadsheets(build).get.call_args.kwargs
     assert kwargs == {"spreadsheetId": SID, "includeGridData": False,
@@ -95,7 +95,7 @@ def test_get_spreadsheet_default_fields_and_url(api):
 def test_get_spreadsheet_joins_fields_and_passes_ranges(api):
     mcp, build = api
     spreadsheets(build).get.return_value.execute.return_value = {}
-    call(mcp, "get_spreadsheet", {"spreadsheet": SID, "fields": ["namedRanges", "sheets.data"],
+    call(mcp, "sheets_get", {"spreadsheet": SID, "fields": ["namedRanges", "sheets.data"],
                                   "ranges": ["Sheet1!A1:B2"], "include_grid_data": True})
     kwargs = spreadsheets(build).get.call_args.kwargs
     assert kwargs["fields"] == "namedRanges,sheets.data"
@@ -105,14 +105,14 @@ def test_get_spreadsheet_joins_fields_and_passes_ranges(api):
 def test_get_spreadsheet_grid_data_default_fields_include_data(api):
     mcp, build = api
     spreadsheets(build).get.return_value.execute.return_value = {}
-    call(mcp, "get_spreadsheet", {"spreadsheet": SID, "ranges": ["A1:B2"], "include_grid_data": True})
+    call(mcp, "sheets_get", {"spreadsheet": SID, "ranges": ["A1:B2"], "include_grid_data": True})
     assert spreadsheets(build).get.call_args.kwargs["fields"].endswith(",sheets.data")
 
 
 def test_get_spreadsheet_refuses_grid_data_without_ranges(api):
     mcp, build = api
     with pytest.raises(ToolError, match="tight ranges"):
-        call(mcp, "get_spreadsheet", {"spreadsheet": SID, "include_grid_data": True})
+        call(mcp, "sheets_get", {"spreadsheet": SID, "include_grid_data": True})
     spreadsheets(build).get.assert_not_called()
 
 
@@ -122,7 +122,7 @@ def test_get_values_handles_empty_range(api):
         {"range": "Sheet1!A1:B2", "values": [["a", "b"]]},
         {"range": "Sheet1!Z1:Z9", "majorDimension": "ROWS"},
     ]}
-    out = result(call(mcp, "get_values", {"spreadsheet": SID, "ranges": ["A1:B2", "Z1:Z9"],
+    out = result(call(mcp, "sheets_get_values", {"spreadsheet": SID, "ranges": ["A1:B2", "Z1:Z9"],
                                           "value_render": "FORMULA", "major_dimension": "COLUMNS"}))
     assert out == [{"range": "Sheet1!A1:B2", "values": [["a", "b"]]},
                    {"range": "Sheet1!Z1:Z9", "values": []}]
@@ -132,16 +132,16 @@ def test_get_values_handles_empty_range(api):
 
 
 @pytest.mark.parametrize("name,args", [
-    ("get_values", {"spreadsheet": SID, "ranges": ["A1"], "value_render": "RAW"}),
-    ("get_values", {"spreadsheet": SID, "ranges": ["A1"], "major_dimension": "ROW"}),
-    ("get_values", {"spreadsheet": SID, "ranges": []}),
-    ("update_values", {"spreadsheet": SID, "range": "A1", "values": [[1]], "value_input_option": "PARSED"}),
-    ("batch_update_values", {"spreadsheet": SID, "data": [{"range": "A1"}]}),
-    ("batch_update_values", {"spreadsheet": SID, "data": [{"range": "A1", "values": [[1]]}],
+    ("sheets_get_values", {"spreadsheet": SID, "ranges": ["A1"], "value_render": "RAW"}),
+    ("sheets_get_values", {"spreadsheet": SID, "ranges": ["A1"], "major_dimension": "ROW"}),
+    ("sheets_get_values", {"spreadsheet": SID, "ranges": []}),
+    ("sheets_update_values", {"spreadsheet": SID, "range": "A1", "values": [[1]], "value_input_option": "PARSED"}),
+    ("sheets_batch_update_values", {"spreadsheet": SID, "data": [{"range": "A1"}]}),
+    ("sheets_batch_update_values", {"spreadsheet": SID, "data": [{"range": "A1", "values": [[1]]}],
                              "value_input_option": "FORMULA"}),
-    ("append_values", {"spreadsheet": SID, "range": "A1", "values": [[1]], "value_input_option": "x"}),
-    ("clear_values", {"spreadsheet": SID, "ranges": []}),
-    ("update_spreadsheet", {"spreadsheet": SID, "requests": []}),
+    ("sheets_append_values", {"spreadsheet": SID, "range": "A1", "values": [[1]], "value_input_option": "x"}),
+    ("sheets_clear_values", {"spreadsheet": SID, "ranges": []}),
+    ("sheets_batch_update", {"spreadsheet": SID, "requests": []}),
 ])
 def test_option_validation(api, name, args):
     mcp, build = api
@@ -156,7 +156,7 @@ def test_update_values_body(api):
     mcp, build = api
     values(build).update.return_value.execute.return_value = {
         "spreadsheetId": SID, "updatedRange": "Sheet1!A1:B1", "updatedCells": 2}
-    out = result(call(mcp, "update_values", {"spreadsheet": SID, "range": "Sheet1!A1",
+    out = result(call(mcp, "sheets_update_values", {"spreadsheet": SID, "range": "Sheet1!A1",
                                              "values": [["=A2+B2", None]], "value_input_option": "RAW"}))
     assert out == {"updatedRange": "Sheet1!A1:B1", "updatedCells": 2}
     kwargs = values(build).update.call_args.kwargs
@@ -167,7 +167,7 @@ def test_update_values_body(api):
 def test_update_formulas_uses_user_entered(api):
     mcp, build = api
     values(build).update.return_value.execute.return_value = {}
-    call(mcp, "update_formulas", {"spreadsheet": SID, "range": "E4", "formulas": [["=B4*C4"]]})
+    call(mcp, "sheets_update_formulas", {"spreadsheet": SID, "range": "E4", "formulas": [["=B4*C4"]]})
     assert values(build).update.call_args.kwargs["valueInputOption"] == "USER_ENTERED"
 
 
@@ -175,7 +175,7 @@ def test_batch_update_values_body(api):
     mcp, build = api
     values(build).batchUpdate.return_value.execute.return_value = {
         "totalUpdatedCells": 3, "responses": [{"updatedRange": "A!A1"}, {"updatedRange": "B!A1:B1"}]}
-    out = result(call(mcp, "batch_update_values", {"spreadsheet": SID, "data": [
+    out = result(call(mcp, "sheets_batch_update_values", {"spreadsheet": SID, "data": [
         {"range": "A!A1", "values": [[1]]}, {"range": "B!A1", "values": [[2, 3]]}]}))
     assert out == {"totalUpdatedCells": 3, "updatedRanges": ["A!A1", "B!A1:B1"]}
     body = values(build).batchUpdate.call_args.kwargs["body"]
@@ -187,7 +187,7 @@ def test_append_insert_mode(api, insert_rows, option):
     mcp, build = api
     values(build).append.return_value.execute.return_value = {
         "tableRange": "Log!A1:D9", "updates": {"updatedRange": "Log!A10:D10", "updatedRows": 1}}
-    out = result(call(mcp, "append_values", {"spreadsheet": SID, "range": "Log!A:D",
+    out = result(call(mcp, "sheets_append_values", {"spreadsheet": SID, "range": "Log!A:D",
                                              "values": [[1, 2, 3, 4]], "insert_rows": insert_rows}))
     assert out == {"updatedRange": "Log!A10:D10", "updatedRows": 1, "tableRange": "Log!A1:D9"}
     assert values(build).append.call_args.kwargs["insertDataOption"] == option
@@ -196,7 +196,7 @@ def test_append_insert_mode(api, insert_rows, option):
 def test_clear_values(api):
     mcp, build = api
     values(build).batchClear.return_value.execute.return_value = {"clearedRanges": ["Sheet1!A1:B2"]}
-    out = result(call(mcp, "clear_values", {"spreadsheet": SID, "ranges": ["A1:B2"]}))
+    out = result(call(mcp, "sheets_clear_values", {"spreadsheet": SID, "ranges": ["A1:B2"]}))
     assert out == {"clearedRanges": ["Sheet1!A1:B2"]}
     assert values(build).batchClear.call_args.kwargs["body"] == {"ranges": ["A1:B2"]}
 
@@ -205,7 +205,7 @@ def test_update_spreadsheet_returns_replies(api):
     mcp, build = api
     spreadsheets(build).batchUpdate.return_value.execute.return_value = {
         "replies": [{"addSheet": {"properties": {"sheetId": 42}}}]}
-    out = result(call(mcp, "update_spreadsheet", {"spreadsheet": URL, "requests": [{"addSheet": {}}]}))
+    out = result(call(mcp, "sheets_batch_update", {"spreadsheet": URL, "requests": [{"addSheet": {}}]}))
     assert out == {"replies": [{"addSheet": {"properties": {"sheetId": 42}}}]}
     kwargs = spreadsheets(build).batchUpdate.call_args.kwargs
     assert kwargs["spreadsheetId"] == SID
@@ -215,7 +215,7 @@ def test_update_spreadsheet_returns_replies(api):
 def test_insert_dimension_request_body(api):
     mcp, build = api
     spreadsheets(build).batchUpdate.return_value.execute.return_value = {"replies": [{}]}
-    out = result(call(mcp, "insert_dimension", {"spreadsheet": SID, "sheet_id": 1001, "dimension": "COLUMNS",
+    out = result(call(mcp, "sheets_insert_dimension", {"spreadsheet": SID, "sheet_id": 1001, "dimension": "COLUMNS",
                                                 "start_index": 2, "end_index": 5,
                                                 "inherit_from_before": True}))
     assert out["inserted"] == 3
@@ -229,7 +229,7 @@ def test_insert_dimension_request_body(api):
 def test_insert_dimension_validation(api, dimension, start, end):
     mcp, build = api
     with pytest.raises(ToolError):
-        call(mcp, "insert_dimension", {"spreadsheet": SID, "sheet_id": 0, "dimension": dimension,
+        call(mcp, "sheets_insert_dimension", {"spreadsheet": SID, "sheet_id": 0, "dimension": dimension,
                                        "start_index": start, "end_index": end})
     spreadsheets(build).batchUpdate.assert_not_called()
 
@@ -242,7 +242,7 @@ CREATED = {"spreadsheetId": "NEW123456789", "spreadsheetUrl": "https://docs.goog
 def test_create_spreadsheet_without_folder(api):
     mcp, build = api
     spreadsheets(build).create.return_value.execute.return_value = CREATED
-    out = result(call(mcp, "create_spreadsheet", {"title": "Plan", "sheet_titles": ["Inputs", "Model"]}))
+    out = result(call(mcp, "sheets_create", {"title": "Plan", "sheet_titles": ["Inputs", "Model"]}))
     assert out == {"spreadsheetId": "NEW123456789", "spreadsheetUrl": CREATED["spreadsheetUrl"],
                    "sheets": [{"title": "Inputs", "sheetId": 0}, {"title": "Model", "sheetId": 77}]}
     assert spreadsheets(build).create.call_args.kwargs["body"] == {
@@ -259,7 +259,7 @@ def test_create_spreadsheet_moves_into_folder(api):
     files.get.return_value.execute.return_value = {"parents": ["root1"]}
     files.update.return_value.execute.return_value = {"id": "NEW123456789", "parents": ["FOLDER12345"],
                                                       "webViewLink": "https://link"}
-    out = result(call(mcp, "create_spreadsheet", {
+    out = result(call(mcp, "sheets_create", {
         "title": "Plan", "parent_id": "https://drive.google.com/drive/folders/FOLDER12345"}))
     assert spreadsheets(build).create.call_args.kwargs["body"] == {"properties": {"title": "Plan"}}
     assert files.update.call_args.kwargs == {"fileId": "NEW123456789", "addParents": "FOLDER12345",
@@ -285,7 +285,7 @@ TABS = {"sheets": [{"properties": {"sheetId": 0, "title": "Inputs"}},
 def test_a1_to_grid_range_tool(api, a1, tab, grid):
     mcp, build = api
     spreadsheets(build).get.return_value.execute.return_value = TABS
-    out = result(call(mcp, "a1_to_grid_range", {"spreadsheet": SID, "a1": a1}))
+    out = result(call(mcp, "sheets_a1_to_grid_range", {"spreadsheet": SID, "a1": a1}))
     assert out == {"tab": tab, "sheetId": grid["sheetId"], "gridRange": grid}
 
 
@@ -293,4 +293,4 @@ def test_a1_to_grid_range_unknown_tab(api):
     mcp, build = api
     spreadsheets(build).get.return_value.execute.return_value = TABS
     with pytest.raises(ToolError, match="Inputs, P&L Model"):
-        call(mcp, "a1_to_grid_range", {"spreadsheet": SID, "a1": "Nope!A1"})
+        call(mcp, "sheets_a1_to_grid_range", {"spreadsheet": SID, "a1": "Nope!A1"})

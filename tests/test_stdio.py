@@ -25,7 +25,7 @@ async def list_tools(home: Path) -> list[str]:
             init = await session.initialize()
             assert init.server_info.name == "gworkspace"
             assert init.server_info.version
-            assert "list_accounts" in (init.instructions or "")
+            assert "accounts_list" in (init.instructions or "")
             return sorted(t.name for t in (await session.list_tools()).tools)
 
 

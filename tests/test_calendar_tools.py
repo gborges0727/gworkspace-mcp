@@ -78,7 +78,7 @@ def test_list_calendars(google):
     google.cal.calendarList.return_value.list.return_value.execute.return_value = {
         "items": [{"id": ME, "summary": "Me", "primary": True, "timeZone": NY, "accessRole": "owner",
                    "etag": "x"}]}
-    out = call(google.mcp, "list_calendars", {"account": "llc"})
+    out = call(google.mcp, "calendar_list_calendars", {"account": "llc"})
     assert out == [{"id": ME, "summary": "Me", "primary": True, "accessRole": "owner", "timeZone": NY}]
 
 
@@ -86,7 +86,7 @@ def test_list_events_defaults(google):
     google.events.list.return_value.execute.return_value = {
         "timeZone": NY, "items": [event()], "nextPageToken": "p2"}
     before = datetime.now().astimezone()
-    out = call(google.mcp, "list_events", {"account": "llc"})
+    out = call(google.mcp, "calendar_list_events", {"account": "llc"})
     kw = kwargs(google.events.list)
     t_min, t_max = datetime.fromisoformat(kw["timeMin"]), datetime.fromisoformat(kw["timeMax"])
     assert abs((t_min - before).total_seconds()) < 60
@@ -100,7 +100,7 @@ def test_list_events_defaults(google):
 
 def test_list_events_options(google):
     google.events.list.return_value.execute.return_value = {"items": []}
-    call(google.mcp, "list_events", {"time_min": "2026-12-03", "time_max": "2026-12-04T09:00",
+    call(google.mcp, "calendar_list_events", {"time_min": "2026-12-03", "time_max": "2026-12-04T09:00",
                                      "query": "standup", "max_results": 900, "single_events": False,
                                      "page_token": "p2", "account": "llc"})
     kw = kwargs(google.events.list)
@@ -111,8 +111,8 @@ def test_list_events_options(google):
 
 def test_calendar_zone_cached(google):
     google.set_event(event())
-    call(google.mcp, "get_event", {"event_id": "ev1", "account": "llc"})
-    call(google.mcp, "get_event", {"event_id": "ev1", "account": "llc"})
+    call(google.mcp, "calendar_get_event", {"event_id": "ev1", "account": "llc"})
+    call(google.mcp, "calendar_get_event", {"event_id": "ev1", "account": "llc"})
     assert google.cal.calendars.return_value.get.call_count == 1
 
 
@@ -120,7 +120,7 @@ def test_query_free_busy_reports_errors(google):
     google.cal.freebusy.return_value.query.return_value.execute.return_value = {"calendars": {
         "primary": {"busy": [{"start": "2026-12-03T15:00:00Z", "end": "2026-12-03T16:00:00Z"}]},
         "ann@x.com": {"errors": [{"domain": "global", "reason": "notFound"}], "busy": []}}}
-    out = call(google.mcp, "query_free_busy", {"time_min": "2026-12-03", "time_max": "2026-12-04",
+    out = call(google.mcp, "calendar_free_busy", {"time_min": "2026-12-03", "time_max": "2026-12-04",
                                                "calendars": ["primary", "ann@x.com"], "account": "llc"})
     body = kwargs(google.cal.freebusy.return_value.query)["body"]
     assert body["items"] == [{"id": "primary"}, {"id": "ann@x.com"}] and body["timeZone"] == NY
@@ -133,7 +133,7 @@ def test_find_meeting_times(google):
         "primary": {"busy": [{"start": "2026-12-03T09:00:00-05:00", "end": "2026-12-03T10:10:00-05:00"}]},
         "bob@x.com": {"busy": [{"start": "2026-12-03T10:00:00-05:00", "end": "2026-12-03T16:00:00-05:00"}]},
         "ann@x.com": {"errors": [{"reason": "notFound"}]}}}
-    out = call(google.mcp, "find_meeting_times", {
+    out = call(google.mcp, "calendar_find_meeting_times", {
         "duration_minutes": 30, "attendees": ["bob@x.com", "ann@x.com", ME],
         "time_min": "2026-12-03T00:00", "time_max": "2026-12-04T00:00", "account": "llc"})
     items = kwargs(google.cal.freebusy.return_value.query)["body"]["items"]
@@ -148,7 +148,7 @@ def test_find_meeting_times(google):
 
 def test_create_event_body_and_meet(google):
     google.events.insert.return_value.execute.return_value = event()
-    out = call(google.mcp, "create_event", {
+    out = call(google.mcp, "calendar_create_event", {
         "summary": "Plan", "start": "2026-12-03T14:00", "attendees": ["bob@x.com"],
         "optional_attendees": ["ann@x.com"], "recurrence": ["RRULE:FREQ=WEEKLY;BYDAY=MO"],
         "reminders_minutes": [10], "add_google_meet": True, "show_as_busy": False, "account": "llc"})
@@ -167,7 +167,7 @@ def test_create_event_body_and_meet(google):
 
 def test_create_all_day_no_guests(google):
     google.events.insert.return_value.execute.return_value = event()
-    call(google.mcp, "create_event", {"summary": "Off", "start": "2026-12-03", "reminders_minutes": [],
+    call(google.mcp, "calendar_create_event", {"summary": "Off", "start": "2026-12-03", "reminders_minutes": [],
                                       "account": "llc"})
     kw = kwargs(google.events.insert)
     assert kw["body"]["start"] == {"date": "2026-12-03"} and kw["body"]["end"] == {"date": "2026-12-04"}
@@ -177,18 +177,18 @@ def test_create_all_day_no_guests(google):
 
 def test_create_invalid_send_updates(google):
     with pytest.raises(ToolError, match="send_updates must be one of"):
-        call(google.mcp, "create_event", {"summary": "x", "start": "2026-12-03", "send_updates": "loud",
+        call(google.mcp, "calendar_create_event", {"summary": "x", "start": "2026-12-03", "send_updates": "loud",
                                           "account": "llc"})
 
 
 # ---- no-send and read-only -------------------------------------------------------
 
 WRITE_CALLS = {
-    "create_event": {"summary": "x", "start": "2026-12-03T10:00", "attendees": ["bob@x.com"]},
-    "update_event": {"event_id": "ev1", "summary": "y", "send_updates": "all"},
-    "delete_event": {"event_id": "ev1", "send_updates": "externalOnly"},
-    "respond_to_event": {"event_id": "ev1", "response": "accepted"},
-    "move_event": {"event_id": "ev1", "destination_calendar_id": "other", "send_updates": "all"},
+    "calendar_create_event": {"summary": "x", "start": "2026-12-03T10:00", "attendees": ["bob@x.com"]},
+    "calendar_update_event": {"event_id": "ev1", "summary": "y", "send_updates": "all"},
+    "calendar_delete_event": {"event_id": "ev1", "send_updates": "externalOnly"},
+    "calendar_respond": {"event_id": "ev1", "response": "accepted"},
+    "calendar_move_event": {"event_id": "ev1", "destination_calendar_id": "other", "send_updates": "all"},
 }
 
 
@@ -201,7 +201,7 @@ def test_no_send_refuses_before_build(google, name):
     google.build.assert_not_called()
 
 
-@pytest.mark.parametrize("name", ["update_event", "delete_event", "move_event"])
+@pytest.mark.parametrize("name", ["calendar_update_event", "calendar_delete_event", "calendar_move_event"])
 def test_no_send_default_with_guests_refuses_before_write(google, name):
     google.set_event(event([GUEST]))
     args = {k: v for k, v in WRITE_CALLS[name].items() if k != "send_updates"}
@@ -218,22 +218,22 @@ def test_no_send_succeeds_with_none(google, name):
     for m in ("insert", "patch", "move"):
         getattr(google.events, m).return_value.execute.return_value = event()
     call(google.mcp, name, {**WRITE_CALLS[name], "send_updates": "none", "account": "quiet"})
-    method = {"create_event": "insert", "update_event": "patch", "delete_event": "delete",
-              "respond_to_event": "patch", "move_event": "move"}[name]
+    method = {"calendar_create_event": "insert", "calendar_update_event": "patch", "calendar_delete_event": "delete",
+              "calendar_respond": "patch", "calendar_move_event": "move"}[name]
     assert kwargs(getattr(google.events, method))["sendUpdates"] == "none"
 
 
 def test_no_send_default_without_guests_succeeds(google):
     google.set_event(event())
-    call(google.mcp, "delete_event", {"event_id": "ev1", "account": "quiet"})
+    call(google.mcp, "calendar_delete_event", {"event_id": "ev1", "account": "quiet"})
     assert kwargs(google.events.delete)["sendUpdates"] == "none"
 
 
-@pytest.mark.parametrize("name", [*WRITE_CALLS, "quick_add_event"])
+@pytest.mark.parametrize("name", [*WRITE_CALLS, "calendar_quick_add"])
 def test_read_only_refuses_writes(google, name):
     args = WRITE_CALLS.get(name, {"text": "Lunch tomorrow"})
     with pytest.raises(ToolError, match="read-only"):
-        call(google.mcp, name, {**args, "send_updates": "none", "account": "ro"} if name != "quick_add_event"
+        call(google.mcp, name, {**args, "send_updates": "none", "account": "ro"} if name != "calendar_quick_add"
              else {**args, "account": "ro"})
     google.build.assert_not_called()
 
@@ -243,7 +243,7 @@ def test_read_only_refuses_writes(google, name):
 def test_update_only_given_fields(google):
     google.set_event(event())
     google.events.patch.return_value.execute.return_value = event()
-    call(google.mcp, "update_event", {"event_id": "ev1", "summary": "New", "location": "Room 4",
+    call(google.mcp, "calendar_update_event", {"event_id": "ev1", "summary": "New", "location": "Room 4",
                                       "account": "llc"})
     kw = kwargs(google.events.patch)
     assert kw["body"] == {"summary": "New", "location": "Room 4"}
@@ -254,7 +254,7 @@ def test_update_merges_attendees_and_defaults_to_all(google):
     google.set_event(event([{"email": ME, "self": True}, {"email": "a@x.com", "responseStatus": "accepted"},
                             {"email": "b@x.com"}]))
     google.events.patch.return_value.execute.return_value = event()
-    call(google.mcp, "update_event", {"event_id": "ev1", "add_attendees": ["c@x.com"],
+    call(google.mcp, "calendar_update_event", {"event_id": "ev1", "add_attendees": ["c@x.com"],
                                       "remove_attendees": ["b@x.com"], "account": "llc"})
     kw = kwargs(google.events.patch)
     assert kw["body"] == {"attendees": [{"email": ME, "self": True},
@@ -266,7 +266,7 @@ def test_update_merges_attendees_and_defaults_to_all(google):
 def test_update_moving_start_keeps_duration(google):
     google.set_event(event())
     google.events.patch.return_value.execute.return_value = event()
-    call(google.mcp, "update_event", {"event_id": "ev1", "start": "2026-12-04T09:00", "account": "llc"})
+    call(google.mcp, "calendar_update_event", {"event_id": "ev1", "start": "2026-12-04T09:00", "account": "llc"})
     body = kwargs(google.events.patch)["body"]
     assert body == {"start": {"dateTime": "2026-12-04T09:00:00-05:00", "timeZone": NY},
                     "end": {"dateTime": "2026-12-04T10:30:00-05:00", "timeZone": NY}}
@@ -275,7 +275,7 @@ def test_update_moving_start_keeps_duration(google):
 def test_update_timed_to_all_day_clears_datetime(google):
     google.set_event(event())
     google.events.patch.return_value.execute.return_value = event()
-    call(google.mcp, "update_event", {"event_id": "ev1", "start": "2026-12-04", "account": "llc"})
+    call(google.mcp, "calendar_update_event", {"event_id": "ev1", "start": "2026-12-04", "account": "llc"})
     body = kwargs(google.events.patch)["body"]
     assert body["start"] == {"date": "2026-12-04", "dateTime": None, "timeZone": None}
     assert body["end"] == {"date": "2026-12-05", "dateTime": None, "timeZone": None}
@@ -286,7 +286,7 @@ def test_update_series_uses_master(google):
     master = event(id="master1", recurrence=["RRULE:FREQ=WEEKLY"])
     google.events.get.return_value.execute.side_effect = [instance, master]
     google.events.patch.return_value.execute.return_value = master
-    call(google.mcp, "update_event", {"event_id": "ev1_20261203T190000Z", "summary": "All",
+    call(google.mcp, "calendar_update_event", {"event_id": "ev1_20261203T190000Z", "summary": "All",
                                       "scope": "series", "account": "llc"})
     assert google.events.get.call_args_list[1].kwargs["eventId"] == "master1"
     assert kwargs(google.events.patch)["eventId"] == "master1"
@@ -295,21 +295,21 @@ def test_update_series_uses_master(google):
 def test_update_series_on_single_event_fails(google):
     google.set_event(event())
     with pytest.raises(ToolError, match="not recurring"):
-        call(google.mcp, "update_event", {"event_id": "ev1", "summary": "x", "scope": "series",
+        call(google.mcp, "calendar_update_event", {"event_id": "ev1", "summary": "x", "scope": "series",
                                           "account": "llc"})
 
 
 def test_update_nothing_to_change(google):
     google.set_event(event())
     with pytest.raises(ToolError, match="Nothing to change"):
-        call(google.mcp, "update_event", {"event_id": "ev1", "account": "llc"})
+        call(google.mcp, "calendar_update_event", {"event_id": "ev1", "account": "llc"})
     google.events.patch.assert_not_called()
 
 
 def test_update_adds_meet(google):
     google.set_event(event())
     google.events.patch.return_value.execute.return_value = event()
-    call(google.mcp, "update_event", {"event_id": "ev1", "add_google_meet": True, "account": "llc"})
+    call(google.mcp, "calendar_update_event", {"event_id": "ev1", "add_google_meet": True, "account": "llc"})
     kw = kwargs(google.events.patch)
     assert "createRequest" in kw["body"]["conferenceData"] and kw["conferenceDataVersion"] == 1
 
@@ -321,7 +321,7 @@ def test_respond_patches_only_self(google):
               {"email": "ann@x.com", "responseStatus": "declined"}]
     google.set_event(event([others[0], {"email": ME, "self": True, "responseStatus": "needsAction"}, others[1]]))
     google.events.patch.return_value.execute.return_value = event()
-    call(google.mcp, "respond_to_event", {"event_id": "ev1", "response": "tentative", "comment": "maybe",
+    call(google.mcp, "calendar_respond", {"event_id": "ev1", "response": "tentative", "comment": "maybe",
                                           "account": "llc"})
     kw = kwargs(google.events.patch)
     assert list(kw["body"]) == ["attendees"]
@@ -333,29 +333,29 @@ def test_respond_patches_only_self(google):
 def test_respond_not_attendee(google):
     google.set_event(event([GUEST]))
     with pytest.raises(ToolError, match="not an attendee"):
-        call(google.mcp, "respond_to_event", {"event_id": "ev1", "response": "accepted", "account": "llc"})
+        call(google.mcp, "calendar_respond", {"event_id": "ev1", "response": "accepted", "account": "llc"})
 
 
 def test_respond_bad_response(google):
     with pytest.raises(ToolError, match="response must be one of"):
-        call(google.mcp, "respond_to_event", {"event_id": "ev1", "response": "yes", "account": "llc"})
+        call(google.mcp, "calendar_respond", {"event_id": "ev1", "response": "yes", "account": "llc"})
 
 
 def test_delete_default_with_guests(google):
     google.set_event(event([GUEST]))
-    out = call(google.mcp, "delete_event", {"event_id": "ev1", "account": "llc"})
+    out = call(google.mcp, "calendar_delete_event", {"event_id": "ev1", "account": "llc"})
     assert kwargs(google.events.delete)["sendUpdates"] == "all" and out["sendUpdates"] == "all"
 
 
 def test_quick_add_never_sends(google):
     google.events.quickAdd.return_value.execute.return_value = event()
-    call(google.mcp, "quick_add_event", {"text": "Lunch tomorrow noon", "account": "quiet"})
+    call(google.mcp, "calendar_quick_add", {"text": "Lunch tomorrow noon", "account": "quiet"})
     assert kwargs(google.events.quickAdd)["sendUpdates"] == "none"
 
 
 def test_move_event(google):
     google.events.move.return_value.execute.return_value = event()
-    call(google.mcp, "move_event", {"event_id": "ev1", "destination_calendar_id": "team@group",
+    call(google.mcp, "calendar_move_event", {"event_id": "ev1", "destination_calendar_id": "team@group",
                                     "send_updates": "none", "account": "llc"})
     kw = kwargs(google.events.move)
     assert kw["destination"] == "team@group" and kw["calendarId"] == "primary"

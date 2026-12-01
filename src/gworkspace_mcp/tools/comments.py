@@ -73,7 +73,7 @@ def render_comments(comments: list[dict]) -> str:
 
 def register(mcp, ctx):
     @ctx.tool(mcp)
-    def list_comments(file: str, include_resolved: bool = False, page_size: int = 50,
+    def drive_list_comments(file: str, include_resolved: bool = False, page_size: int = 50,
                       account: str | None = None) -> dict:
         """List comments on a Google Doc, Sheet, Slides deck or any other Drive file.
 
@@ -81,20 +81,20 @@ def register(mcp, ctx):
         `include_resolved` is true. Returns up to `page_size` comments, each with id,
         author, content, quotedText (the text the comment is anchored to, when any),
         resolved, createdTime and replies (id, author, content, action). Use a comment's
-        id with reply_to_comment. `account` is a label or email from list_accounts.
+        id with drive_reply_to_comment. `account` is a label or email from accounts_list.
         """
         comments = fetch_comments(ctx.service(account, "drive"), resolve_file_id(file),
                                   include_resolved, max(1, min(page_size, 500)))
         return {"comments": comments}
 
     @ctx.tool(mcp, writes=True)
-    def create_comment(file: str, content: str, account: str | None = None) -> dict:
+    def drive_create_comment(file: str, content: str, account: str | None = None) -> dict:
         """Add a comment to a Drive file (Docs, Sheets, Slides, PDFs and others).
 
         The comment is unanchored: it applies to the whole file. Google's API cannot
         anchor a new comment to a passage of text in a Google Doc, so quote the passage
         in `content` when the comment is about specific text. `file` is a file ID or
-        URL. `account` is a label or email from list_accounts and must not be read-only.
+        URL. `account` is a label or email from accounts_list and must not be read-only.
         """
         if not content.strip():
             raise ValueError("content must not be empty.")
@@ -104,13 +104,13 @@ def register(mcp, ctx):
         return compact_comment(comment)
 
     @ctx.tool(mcp, writes=True)
-    def reply_to_comment(file: str, comment_id: str, content: str = "", resolve: bool = False,
+    def drive_reply_to_comment(file: str, comment_id: str, content: str = "", resolve: bool = False,
                          account: str | None = None) -> dict:
         """Reply to a comment on a Drive file, and optionally resolve it.
 
-        `comment_id` comes from list_comments. Pass `content` for the reply text,
+        `comment_id` comes from drive_list_comments. Pass `content` for the reply text,
         `resolve=True` to mark the comment resolved, or both. `file` is a file ID or
-        URL. `account` is a label or email from list_accounts and must not be read-only.
+        URL. `account` is a label or email from accounts_list and must not be read-only.
         """
         if not content.strip() and not resolve:
             raise ValueError("Pass reply content, resolve=True, or both.")

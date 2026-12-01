@@ -11,13 +11,13 @@ from gworkspace_mcp.tools import drive_content as dc
 from test_drive_tools import FID, call, google  # noqa: F401  (google is a fixture)
 
 WRITE_CALLS = [
-    ("create_file", {"title": "t", "mime_type": "document"}),
-    ("copy_file", {"file": FID}),
-    ("update_file", {"file": FID, "title": "x"}),
-    ("trash_file", {"file": FID}),
-    ("share_file", {"file": FID, "role": "reader", "email_address": "a@b.com"}),
-    ("create_comment", {"file": FID, "content": "hi"}),
-    ("reply_to_comment", {"file": FID, "comment_id": "c1", "content": "ok"}),
+    ("drive_create", {"title": "t", "mime_type": "document"}),
+    ("drive_copy", {"file": FID}),
+    ("drive_update", {"file": FID, "title": "x"}),
+    ("drive_trash", {"file": FID}),
+    ("drive_share", {"file": FID, "role": "reader", "email_address": "a@b.com"}),
+    ("drive_create_comment", {"file": FID, "content": "hi"}),
+    ("drive_reply_to_comment", {"file": FID, "comment_id": "c1", "content": "ok"}),
 ]
 
 
@@ -32,7 +32,7 @@ def test_write_tools_refuse_read_only(store, name, args):
         creds.assert_not_called()
 
 
-# ---- create_file --------------------------------------------------------------
+# ---- drive_create --------------------------------------------------------------
 
 @pytest.mark.parametrize("content_mime,target", [
     ("text/markdown", dc.DOC_MIME), ("text/plain", dc.DOC_MIME), ("text/html", dc.DOC_MIME),
@@ -66,7 +66,7 @@ def test_plan_create_rules():
 def test_create_file_markdown_upload(google):
     files = google.drive.files.return_value
     files.create.return_value.execute.return_value = {"id": "new"}
-    out = call(google.mcp, "create_file", {"title": "Plan", "text_content": "# Hi", "parent_id": "FOLDER_ID_123"})
+    out = call(google.mcp, "drive_create", {"title": "Plan", "text_content": "# Hi", "parent_id": "FOLDER_ID_123"})
     assert out == {"id": "new"}
     kw = files.create.call_args.kwargs
     assert kw["body"] == {"name": "Plan", "mimeType": dc.DOC_MIME, "parents": ["FOLDER_ID_123"]}
@@ -80,7 +80,7 @@ def test_create_file_local_upload(google, tmp_path):
     src.write_bytes(b"PK")
     files = google.drive.files.return_value
     files.create.return_value.execute.return_value = {"id": "new"}
-    call(google.mcp, "create_file", {"title": "S", "local_path": str(src)})
+    call(google.mcp, "drive_create", {"title": "S", "local_path": str(src)})
     kw = files.create.call_args.kwargs
     assert kw["body"]["mimeType"] == dc.SHEET_MIME
     assert kw["media_body"].mimetype() == dc.XLSX_MIME and kw["media_body"].resumable()
@@ -88,13 +88,13 @@ def test_create_file_local_upload(google, tmp_path):
 
 def test_create_file_missing_local_path(google, tmp_path):
     with pytest.raises(ToolError, match="No file at"):
-        call(google.mcp, "create_file", {"title": "S", "local_path": str(tmp_path / "nope.txt")})
+        call(google.mcp, "drive_create", {"title": "S", "local_path": str(tmp_path / "nope.txt")})
 
 
 def test_create_empty_folder_has_no_media(google):
     files = google.drive.files.return_value
     files.create.return_value.execute.return_value = {"id": "f"}
-    call(google.mcp, "create_file", {"title": "F", "mime_type": "folder"})
+    call(google.mcp, "drive_create", {"title": "F", "mime_type": "folder"})
     kw = files.create.call_args.kwargs
     assert kw["body"] == {"name": "F", "mimeType": dc.FOLDER_MIME} and "media_body" not in kw
 
@@ -104,7 +104,7 @@ def test_create_empty_folder_has_no_media(google):
 def test_copy_file(google):
     files = google.drive.files.return_value
     files.copy.return_value.execute.return_value = {"id": "c"}
-    call(google.mcp, "copy_file", {"file": FID, "title": "Copy", "parent_id": "FOLDER_ID_123"})
+    call(google.mcp, "drive_copy", {"file": FID, "title": "Copy", "parent_id": "FOLDER_ID_123"})
     kw = files.copy.call_args.kwargs
     assert kw["fileId"] == FID and kw["body"] == {"name": "Copy", "parents": ["FOLDER_ID_123"]}
     assert kw["supportsAllDrives"]
@@ -114,7 +114,7 @@ def test_update_file_move(google):
     files = google.drive.files.return_value
     files.get.return_value.execute.return_value = {"parents": ["OLD_PARENT_1", "OLD_PARENT_2"]}
     files.update.return_value.execute.return_value = {"id": FID}
-    call(google.mcp, "update_file", {"file": FID, "parent_id": "NEW_PARENT_1"})
+    call(google.mcp, "drive_update", {"file": FID, "parent_id": "NEW_PARENT_1"})
     kw = files.update.call_args.kwargs
     assert kw["addParents"] == "NEW_PARENT_1"
     assert kw["removeParents"] == "OLD_PARENT_1,OLD_PARENT_2"
@@ -124,10 +124,10 @@ def test_update_file_move(google):
 def test_update_file_lock_and_unlock(google):
     files = google.drive.files.return_value
     files.update.return_value.execute.return_value = {}
-    call(google.mcp, "update_file", {"file": FID, "locked": True, "lock_reason": "final", "starred": True})
+    call(google.mcp, "drive_update", {"file": FID, "locked": True, "lock_reason": "final", "starred": True})
     assert files.update.call_args.kwargs["body"] == {
         "starred": True, "contentRestrictions": [{"readOnly": True, "reason": "final"}]}
-    call(google.mcp, "update_file", {"file": FID, "locked": False})
+    call(google.mcp, "drive_update", {"file": FID, "locked": False})
     assert files.update.call_args.kwargs["body"] == {"contentRestrictions": [{"readOnly": False}]}
     assert "addParents" not in files.update.call_args.kwargs
 
@@ -141,19 +141,19 @@ def test_update_file_other_fields():
 
 def test_update_file_nothing_to_change(google):
     with pytest.raises(ToolError, match="Nothing to change"):
-        call(google.mcp, "update_file", {"file": FID})
+        call(google.mcp, "drive_update", {"file": FID})
     google.drive.files.return_value.update.assert_not_called()
 
 
 def test_trash_file(google):
     files = google.drive.files.return_value
     files.update.return_value.execute.return_value = {"trashed": True}
-    call(google.mcp, "trash_file", {"file": FID})
+    call(google.mcp, "drive_trash", {"file": FID})
     assert files.update.call_args.kwargs["body"] == {"trashed": True}
     files.delete.assert_not_called()
 
 
-# ---- share_file ---------------------------------------------------------------
+# ---- drive_share ---------------------------------------------------------------
 
 @pytest.mark.parametrize("args,match", [
     ({"role": "owner", "email_address": "a@b.com"}, "ownership"),
@@ -170,7 +170,7 @@ def test_trash_file(google):
 ])
 def test_share_validation(google, args, match):
     with pytest.raises(ToolError, match=match):
-        call(google.mcp, "share_file", {"file": FID, **args})
+        call(google.mcp, "drive_share", {"file": FID, **args})
     google.drive.permissions.return_value.create.assert_not_called()
 
 
@@ -178,7 +178,7 @@ def test_share_user(google):
     perms = google.drive.permissions.return_value
     perms.create.return_value.execute.return_value = {"id": "p", "role": "writer"}
     google.drive.files.return_value.get.return_value.execute.return_value = {"webViewLink": "https://l"}
-    out = call(google.mcp, "share_file", {"file": FID, "role": "writer", "email_address": "a@b.com",
+    out = call(google.mcp, "drive_share", {"file": FID, "role": "writer", "email_address": "a@b.com",
                                           "email_message": "see this", "expiration_time": "2026-12-31T00:00:00Z"})
     assert out == {"permission": {"id": "p", "role": "writer"}, "webViewLink": "https://l"}
     kw = perms.create.call_args.kwargs
@@ -204,7 +204,7 @@ def test_list_comments_filters_resolved(google):
                        "quotedFileContent": {"value": "q"},
                        "replies": [{"id": "r", "content": "c", "author": {"displayName": "Bo"}}]}]},
     ]
-    out = call(google.mcp, "list_comments", {"file": FID})
+    out = call(google.mcp, "drive_list_comments", {"file": FID})
     assert out == {"comments": [{"id": "2", "author": "Ann", "content": "b", "resolved": False,
                                  "createdTime": None, "quotedText": "q",
                                  "replies": [{"id": "r", "author": "Bo", "content": "c"}]}]}
@@ -214,7 +214,7 @@ def test_list_comments_filters_resolved(google):
 def test_create_comment(google):
     comments = google.drive.comments.return_value
     comments.create.return_value.execute.return_value = {"id": "c", "content": "hi"}
-    assert call(google.mcp, "create_comment", {"file": FID, "content": "hi"})["id"] == "c"
+    assert call(google.mcp, "drive_create_comment", {"file": FID, "content": "hi"})["id"] == "c"
     kw = comments.create.call_args.kwargs
     assert kw["body"] == {"content": "hi"} and kw["fields"]
 
@@ -222,15 +222,15 @@ def test_create_comment(google):
 def test_reply_resolve_action(google):
     replies = google.drive.replies.return_value
     replies.create.return_value.execute.return_value = {"id": "r", "action": "resolve"}
-    out = call(google.mcp, "reply_to_comment", {"file": FID, "comment_id": "c1", "resolve": True})
+    out = call(google.mcp, "drive_reply_to_comment", {"file": FID, "comment_id": "c1", "resolve": True})
     assert out["action"] == "resolve"
     kw = replies.create.call_args.kwargs
     assert kw["commentId"] == "c1" and kw["body"] == {"content": "", "action": "resolve"}
-    call(google.mcp, "reply_to_comment", {"file": FID, "comment_id": "c1", "content": "thanks"})
+    call(google.mcp, "drive_reply_to_comment", {"file": FID, "comment_id": "c1", "content": "thanks"})
     assert replies.create.call_args.kwargs["body"] == {"content": "thanks"}
 
 
 def test_reply_needs_content_or_resolve(google):
     with pytest.raises(ToolError, match="resolve=True"):
-        call(google.mcp, "reply_to_comment", {"file": FID, "comment_id": "c1"})
+        call(google.mcp, "drive_reply_to_comment", {"file": FID, "comment_id": "c1"})
     google.drive.replies.return_value.create.assert_not_called()

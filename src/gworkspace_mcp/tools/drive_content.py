@@ -170,8 +170,8 @@ def pptx_text(data: bytes) -> str:
 
 
 def unsupported(mime: str) -> ValueError:
-    return ValueError(f"read_file_content cannot render files of type {mime} as text. "
-                      "Use download_file_content to get the raw bytes instead.")
+    return ValueError(f"drive_read_content cannot render files of type {mime} as text. "
+                      "Use drive_download to get the raw bytes instead.")
 
 
 def extract_text(mime: str, data: bytes) -> str:

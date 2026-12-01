@@ -1,4 +1,5 @@
 import asyncio
+import re
 import time
 from unittest import mock
 
@@ -12,43 +13,54 @@ from gworkspace_mcp import context
 from gworkspace_mcp.config import Account
 from gworkspace_mcp.context import Context
 from gworkspace_mcp.server import create_server
-from gworkspace_mcp.tools import register_all
+from gworkspace_mcp.tools import MODULES, register_all
 
 EXPECTED = sorted([
-    # accounts, Drive, comments, Docs, Sheets, Slides
-    "a1_to_grid_range", "append_text", "append_values", "batch_update_values", "clear_values",
-    "copy_file", "create_comment", "create_file", "create_presentation", "create_spreadsheet",
-    "download_file_content", "get_doc_outline", "get_file_metadata", "get_file_permissions",
-    "get_presentation_outline", "get_shared_drive_metadata", "get_spreadsheet", "get_values",
-    "insert_dimension", "list_accounts", "list_comments", "list_file_revisions",
-    "list_recent_files", "list_shared_drives", "read_doc", "read_file_content",
-    "read_presentation", "read_slide_page", "read_slide_page_thumbnail", "replace_text",
-    "replace_text_in_presentation", "reply_to_comment", "search_files", "share_file",
-    "trash_file", "update_doc", "update_file", "update_formulas", "update_presentation",
-    "update_spreadsheet", "update_values",
+    "accounts_list",
+    # Drive (drive.py and comments.py)
+    "drive_copy", "drive_create", "drive_create_comment", "drive_download", "drive_get_metadata",
+    "drive_get_permissions", "drive_get_shared_drive", "drive_list_comments", "drive_list_recent",
+    "drive_list_revisions", "drive_list_shared_drives", "drive_read_content",
+    "drive_reply_to_comment", "drive_search", "drive_share", "drive_trash", "drive_update",
+    # Docs
+    "docs_append_text", "docs_batch_update", "docs_outline", "docs_read", "docs_replace_text",
+    # Sheets
+    "sheets_a1_to_grid_range", "sheets_append_values", "sheets_batch_update",
+    "sheets_batch_update_values", "sheets_clear_values", "sheets_create", "sheets_get",
+    "sheets_get_values", "sheets_insert_dimension", "sheets_update_formulas",
+    "sheets_update_values",
+    # Slides
+    "slides_batch_update", "slides_create", "slides_outline", "slides_page_thumbnail",
+    "slides_read", "slides_read_page", "slides_replace_text",
     # Gmail
-    "create_draft", "create_label", "delete_draft", "delete_label", "forward", "get_draft",
-    "get_message", "get_thread", "list_drafts", "list_labels", "mark_spam", "read_attachment",
-    "reply", "search_threads", "send_message", "trash", "update_draft", "update_label",
-    "update_labels",
+    "gmail_create_draft", "gmail_create_label", "gmail_delete_draft", "gmail_delete_label",
+    "gmail_forward", "gmail_get_draft", "gmail_get_message", "gmail_get_thread",
+    "gmail_list_drafts", "gmail_list_labels", "gmail_mark_spam", "gmail_read_attachment",
+    "gmail_reply", "gmail_search", "gmail_send", "gmail_trash", "gmail_update_draft",
+    "gmail_update_label", "gmail_update_labels",
     # Calendar
-    "create_event", "delete_event", "find_meeting_times", "get_event", "list_calendars",
-    "list_events", "move_event", "query_free_busy", "quick_add_event", "respond_to_event",
-    "update_event",
+    "calendar_create_event", "calendar_delete_event", "calendar_find_meeting_times",
+    "calendar_free_busy", "calendar_get_event", "calendar_list_calendars", "calendar_list_events",
+    "calendar_move_event", "calendar_quick_add", "calendar_respond", "calendar_update_event",
 ])
-WRITE_PREFIXES = ("create_", "update_", "append_", "replace_", "trash_", "share_", "copy_",
-                  "clear_", "insert_", "batch_update_", "reply_", "delete_", "move_",
-                  "respond_", "quick_add_")
-WRITE_EXTRAS = ("reply", "forward", "trash", "mark_spam", "send_message")
-SEND_TOOLS = {"send_message"}
-READ_PREFIXES = ("get_", "read_", "list_", "search_")
-READ_ONLY_EXTRAS = ("a1_to_grid_range", "download_file_content", "query_free_busy",
-                    "find_meeting_times")
+SERVICES = ("accounts", "drive", "docs", "sheets", "slides", "gmail", "calendar")
+NAME_PATTERN = re.compile(rf"^({'|'.join(SERVICES)})_[a-z0-9_]+$")
+# The service prefix each tool module's tools must carry.
+MODULE_SERVICE = {"accounts": "accounts", "drive": "drive", "comments": "drive", "docs": "docs",
+                  "sheets": "sheets", "slides": "slides", "gmail": "gmail", "calendar": "calendar"}
+# Verbs are what is left of a tool name after its service prefix. A verb matches
+# when the rest equals it or starts with it and an underscore.
+WRITE_VERBS = ("create", "update", "append", "replace", "trash", "share", "copy", "clear",
+               "insert", "batch_update", "reply", "delete", "move", "respond", "quick_add",
+               "forward", "mark_spam", "send")
+SEND_VERBS = ("send",)
+READ_VERBS = ("read", "get", "list", "search", "outline", "download", "a1_to_grid_range",
+              "free_busy", "find_meeting_times", "page_thumbnail")
 DUMMY_ID = "1AbCdEfGhIjKlMnOp"
 WRITE_CALLS = [
-    ("create_file", {"title": "t"}),
-    ("append_text", {"doc": DUMMY_ID, "text": "x"}),
-    ("replace_text", {"doc": DUMMY_ID, "find": "a", "replace": "b"}),
+    ("drive_create", {"title": "t"}),
+    ("docs_append_text", {"doc": DUMMY_ID, "text": "x"}),
+    ("docs_replace_text", {"doc": DUMMY_ID, "find": "a", "replace": "b"}),
 ]
 
 
@@ -83,19 +95,43 @@ def test_tool_names_with_no_accounts(store):
 
 def test_every_google_tool_takes_account(store):
     for t in anyio.run(create_server(store).list_tools):
-        if t.name != "list_accounts":
+        if t.name != "accounts_list":
             assert "account" in t.input_schema["properties"], t.name
+
+
+def verb(name: str) -> str:
+    return name.split("_", 1)[1]
+
+
+def has_verb(name: str, verbs: tuple[str, ...]) -> bool:
+    rest = verb(name)
+    return any(rest == v or rest.startswith(v + "_") for v in verbs)
+
+
+def test_every_tool_name_carries_its_service_prefix(store):
+    seen = []
+    for module in MODULES:
+        mcp = MCPServer("one-module")
+        module.register(mcp, Context(store))
+        service = MODULE_SERVICE[module.__name__.rsplit(".", 1)[1]]
+        for t in anyio.run(mcp.list_tools):
+            assert NAME_PATTERN.match(t.name), t.name
+            assert t.name.startswith(service + "_"), (module.__name__, t.name)
+            seen.append(t.name)
+    assert sorted(seen) == EXPECTED
 
 
 def test_write_registry_matches_tool_names(store):
     _, ctx = server_and_context(store)
-    assert ctx.write_tools <= set(EXPECTED)
     for name in EXPECTED:
-        if name.startswith(WRITE_PREFIXES) or name in WRITE_EXTRAS:
-            assert name in ctx.write_tools, name
-        if name.startswith(READ_PREFIXES) or name in READ_ONLY_EXTRAS:
-            assert name not in ctx.write_tools, name
-    assert ctx.send_tools == SEND_TOOLS
+        if name == "accounts_list":
+            continue
+        is_write, is_read = has_verb(name, WRITE_VERBS), has_verb(name, READ_VERBS)
+        assert is_write != is_read, f"{name} needs exactly one of a write or a read verb"
+        assert (name in ctx.write_tools) == is_write, name
+        assert (name in ctx.send_tools) == has_verb(name, SEND_VERBS), name
+    assert "accounts_list" not in ctx.write_tools
+    assert ctx.send_tools == {"gmail_send"}
     assert ctx.send_tools <= ctx.write_tools
 
 
@@ -118,7 +154,7 @@ def test_list_accounts_tool(store):
     add(store, "personal", "me@gmail.com", read_only=True)
     store.set_default("llc")
     with mock.patch.object(context, "build") as build:
-        result = call(create_server(store), "list_accounts", {})
+        result = call(create_server(store), "accounts_list", {})
         build.assert_not_called()
     text = str(result)
     assert "me@llc.com" in text and "me@gmail.com" in text
@@ -130,7 +166,7 @@ def test_list_accounts_reports_services_and_no_send(store):
     add(store, "personal", "me@gmail.com", read_only=True)
     store.save(Account("quiet", "me@quiet.com", False, {"scopes": []}, services=["gmail", "calendar"],
                        no_send=True))
-    result = call(create_server(store), "list_accounts", {})
+    result = call(create_server(store), "accounts_list", {})
     rows = {r["label"]: r for r in result.structured_content["result"]}
     assert set(rows) == {"llc", "personal", "quiet"}
     assert rows["llc"]["services"] == ["drive", "docs", "sheets", "slides", "gmail", "calendar"]
@@ -153,7 +189,7 @@ def test_read_only_default_account_also_blocked(store):
     add(store, "personal", "me@gmail.com", read_only=True)
     with mock.patch.object(context, "build") as build:
         with pytest.raises(ToolError, match="read-only"):
-            call(create_server(store), "create_file", {"title": "t"})
+            call(create_server(store), "drive_create", {"title": "t"})
         build.assert_not_called()
 
 
@@ -162,14 +198,14 @@ def test_ambiguous_account_error_lists_labels(store):
     add(store, "personal", "me@gmail.com")
     with mock.patch.object(context, "build") as build:
         with pytest.raises(ToolError, match="llc, personal"):
-            call(create_server(store), "search_files", {})
+            call(create_server(store), "drive_search", {})
         build.assert_not_called()
 
 
 def test_missing_token_tells_user_to_reauth(store):
     store.save(Account("llc", "me@llc.com", False, {"scopes": ["https://www.googleapis.com/auth/drive"]}))
     with pytest.raises(ToolError, match="accounts add llc --force"):
-        call(create_server(store), "search_files", {})
+        call(create_server(store), "drive_search", {})
 
 
 def test_search_files_calls_drive(store):
@@ -179,7 +215,7 @@ def test_search_files_calls_drive(store):
             mock.patch.object(context, "build") as build:
         files = build.return_value.files.return_value
         files.list.return_value.execute.return_value = {"files": [{"id": "abc", "name": "Plan"}]}
-        result = call(create_server(store), "search_files",
+        result = call(create_server(store), "drive_search",
                       {"query": "name contains 'it\\'s'", "account": "me@llc.com"})
     build.assert_called_once_with("drive", "v3", credentials=creds, cache_discovery=False)
     kwargs = files.list.call_args.kwargs
@@ -196,7 +232,7 @@ def test_create_file_calls_drive(store):
             mock.patch.object(context, "build") as build:
         files = build.return_value.files.return_value
         files.create.return_value.execute.return_value = {"id": "new", "name": "t"}
-        call(create_server(store), "create_file",
+        call(create_server(store), "drive_create",
              {"title": "t", "mime_type": "document", "account": "llc"})
     build.assert_called_once_with("drive", "v3", credentials=creds, cache_discovery=False)
     kwargs = files.create.call_args.kwargs
@@ -216,7 +252,7 @@ def test_sync_tools_run_off_the_event_loop(store):
 
     async def two_calls():
         start = time.monotonic()
-        await asyncio.gather(*(mcp.call_tool("search_files", {"account": "llc"}) for _ in range(2)))
+        await asyncio.gather(*(mcp.call_tool("drive_search", {"account": "llc"}) for _ in range(2)))
         return time.monotonic() - start
 
     with mock.patch.object(context, "credentials_for", return_value=mock.MagicMock(valid=True)), \

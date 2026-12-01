@@ -16,9 +16,9 @@ PRES = "1AbCdEfGhIjKlMnOpQr"
 PNG = b"\x89PNG\r\n\x1a\nfake"
 
 WRITE_CALLS = [
-    ("update_presentation", {"presentation": PRES, "requests": [{"deleteObject": {"objectId": "abcde"}}]}),
-    ("replace_text_in_presentation", {"presentation": PRES, "find": "a", "replace": "b"}),
-    ("create_presentation", {"title": "t"}),
+    ("slides_batch_update", {"presentation": PRES, "requests": [{"deleteObject": {"objectId": "abcde"}}]}),
+    ("slides_replace_text", {"presentation": PRES, "find": "a", "replace": "b"}),
+    ("slides_create", {"title": "t"}),
 ]
 
 
@@ -42,9 +42,9 @@ def api(store):
 
 def test_slides_tools_registered_with_account(store):
     tools = {t.name: t for t in anyio.run(create_server(store).list_tools)}
-    for name in ("read_presentation", "get_presentation_outline", "read_slide_page",
-                 "read_slide_page_thumbnail", "update_presentation",
-                 "replace_text_in_presentation", "create_presentation"):
+    for name in ("slides_read", "slides_outline", "slides_read_page",
+                 "slides_page_thumbnail", "slides_batch_update",
+                 "slides_replace_text", "slides_create"):
         assert "account" in tools[name].input_schema["properties"], name
 
 
@@ -63,7 +63,7 @@ def test_read_presentation_passes_fields_and_resolves_url(api):
     mcp, build = api
     pres = build.return_value.presentations.return_value
     pres.get.return_value.execute.return_value = {"presentationId": PRES}
-    call(mcp, "read_presentation", {"presentation": f"https://docs.google.com/presentation/d/{PRES}/edit",
+    call(mcp, "slides_read", {"presentation": f"https://docs.google.com/presentation/d/{PRES}/edit",
                                     "fields": "slides(objectId)"})
     pres.get.assert_called_once_with(presentationId=PRES, fields="slides(objectId)")
     build.assert_called_once()
@@ -74,7 +74,7 @@ def test_read_slide_page(api):
     mcp, build = api
     pages = build.return_value.presentations.return_value.pages.return_value
     pages.get.return_value.execute.return_value = {"objectId": "p1"}
-    call(mcp, "read_slide_page", {"presentation": PRES, "page_id": "p1"})
+    call(mcp, "slides_read_page", {"presentation": PRES, "page_id": "p1"})
     pages.get.assert_called_once_with(presentationId=PRES, pageObjectId="p1")
 
 
@@ -85,7 +85,7 @@ def test_outline_tool(api):
         "pageSize": {"width": {"magnitude": 9144000, "unit": "EMU"},
                      "height": {"magnitude": 5143500, "unit": "EMU"}},
     }
-    structured = data(mcp, "get_presentation_outline", {"presentation": PRES})
+    structured = data(mcp, "slides_outline", {"presentation": PRES})
     assert structured["revisionId"] == "rev1"
     assert structured["pageSize"] == {"width": 720.0, "height": 405.0}
 
@@ -95,7 +95,7 @@ def test_thumbnail_returns_image_content(api, tmp_path):
     pages = build.return_value.presentations.return_value.pages.return_value
     pages.getThumbnail.return_value.execute.return_value = {"contentUrl": "https://lh3.example/x", "width": 1600}
     with mock.patch.object(slides, "_download", return_value=PNG) as dl:
-        result = call(mcp, "read_slide_page_thumbnail",
+        result = call(mcp, "slides_page_thumbnail",
                       {"presentation": PRES, "page_id": "p1", "size": "medium", "save_to": str(tmp_path)})
     dl.assert_called_once_with("https://lh3.example/x")
     pages.getThumbnail.assert_called_once_with(
@@ -114,7 +114,7 @@ def test_thumbnail_save_to_file_path(api, tmp_path):
     pages.getThumbnail.return_value.execute.return_value = {"contentUrl": "https://lh3.example/x"}
     target = tmp_path / "sub" / "slide.png"
     with mock.patch.object(slides, "_download", return_value=PNG):
-        call(mcp, "read_slide_page_thumbnail", {"presentation": PRES, "page_id": "p1", "save_to": str(target)})
+        call(mcp, "slides_page_thumbnail", {"presentation": PRES, "page_id": "p1", "save_to": str(target)})
     assert target.read_bytes() == PNG
 
 
@@ -122,7 +122,7 @@ def test_thumbnail_rejects_bad_size(api):
     mcp, build = api
     with mock.patch.object(slides, "_download") as dl:
         with pytest.raises(ToolError, match="LARGE, MEDIUM, SMALL"):
-            call(mcp, "read_slide_page_thumbnail", {"presentation": PRES, "page_id": "p1", "size": "HUGE"})
+            call(mcp, "slides_page_thumbnail", {"presentation": PRES, "page_id": "p1", "size": "HUGE"})
     dl.assert_not_called()
     build.return_value.presentations.return_value.pages.return_value.getThumbnail.assert_not_called()
 
@@ -138,7 +138,7 @@ def test_update_presentation_write_control(api):
     pres.batchUpdate.return_value.execute.return_value = {
         "replies": [{}], "writeControl": {"requiredRevisionId": "rev2"}}
     reqs = [{"insertText": {"objectId": "title1", "text": "Hi"}}]
-    out = data(mcp, "update_presentation",
+    out = data(mcp, "slides_batch_update",
                   {"presentation": PRES, "requests": reqs, "required_revision_id": "rev1"})
     pres.batchUpdate.assert_called_once_with(
         presentationId=PRES, body={"requests": reqs, "writeControl": {"requiredRevisionId": "rev1"}})
@@ -150,7 +150,7 @@ def test_update_presentation_without_revision(api):
     pres = build.return_value.presentations.return_value
     pres.batchUpdate.return_value.execute.return_value = {}
     reqs = [{"replaceAllText": {"containsText": {"text": "a"}, "replaceText": "b"}}]
-    call(mcp, "update_presentation", {"presentation": PRES, "requests": reqs})
+    call(mcp, "slides_batch_update", {"presentation": PRES, "requests": reqs})
     assert pres.batchUpdate.call_args.kwargs["body"] == {"requests": reqs}
 
 
@@ -159,7 +159,7 @@ def test_replace_text_with_page_ids(api):
     pres = build.return_value.presentations.return_value
     pres.batchUpdate.return_value.execute.return_value = {
         "replies": [{"replaceAllText": {"occurrencesChanged": 3}}]}
-    out = data(mcp, "replace_text_in_presentation",
+    out = data(mcp, "slides_replace_text",
                   {"presentation": PRES, "find": "Q1", "replace": "Q2", "match_case": False,
                    "page_ids": ["s1", "s2"]})
     assert out == {"occurrencesChanged": 3}
@@ -172,7 +172,7 @@ def test_replace_text_zero_when_missing(api):
     mcp, build = api
     pres = build.return_value.presentations.return_value
     pres.batchUpdate.return_value.execute.return_value = {"replies": [{"replaceAllText": {}}]}
-    out = data(mcp, "replace_text_in_presentation", {"presentation": PRES, "find": "x", "replace": "y"})
+    out = data(mcp, "slides_replace_text", {"presentation": PRES, "find": "x", "replace": "y"})
     assert out == {"occurrencesChanged": 0}
     assert "pageObjectIds" not in pres.batchUpdate.call_args.kwargs["body"]["requests"][0]["replaceAllText"]
 
@@ -189,7 +189,7 @@ CREATED = {
 def test_create_presentation_without_folder(api):
     mcp, build = api
     build.return_value.presentations.return_value.create.return_value.execute.return_value = CREATED
-    out = data(mcp, "create_presentation", {"title": "Deck"})
+    out = data(mcp, "slides_create", {"title": "Deck"})
     build.return_value.presentations.return_value.create.assert_called_once_with(body={"title": "Deck"})
     build.return_value.files.assert_not_called()
     assert out["url"] == "https://docs.google.com/presentation/d/NEWPRES12345/edit"
@@ -204,7 +204,7 @@ def test_create_presentation_in_folder(api):
     files = client.files.return_value
     files.get.return_value.execute.return_value = {"parents": ["root1"]}
     files.update.return_value.execute.return_value = {"id": "NEWPRES12345", "parents": ["FOLDER12345"]}
-    out = data(mcp, "create_presentation", {
+    out = data(mcp, "slides_create", {
         "title": "Deck", "parent_id": "https://drive.google.com/drive/folders/FOLDER12345"})
     assert [c.args[0] for c in build.call_args_list] == ["slides", "drive"]
     kwargs = files.update.call_args.kwargs

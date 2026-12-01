@@ -25,14 +25,14 @@ def write_control(required_revision_id: str | None, target_revision_id: str | No
 
 def register(mcp, ctx):
     @ctx.tool(mcp)
-    def read_doc(doc: str, fields: str | None = None, include_tabs_content: bool = True,
+    def docs_read(doc: str, fields: str | None = None, include_tabs_content: bool = True,
                  suggestions_view_mode: str | None = None, account: str | None = None) -> dict:
         """Return a Google Doc's full structure as Docs API JSON (documents.get).
 
         The result lists every structural element with its startIndex and endIndex,
-        plus the doc's `revisionId`. It is large, so prefer get_doc_outline to find
-        positions and the Drive tool read_file_content to read the text.
-        Pass the `revisionId` to update_doc as `required_revision_id`.
+        plus the doc's `revisionId`. It is large, so prefer docs_outline to find
+        positions and the Drive tool drive_read_content to read the text.
+        Pass the `revisionId` to docs_batch_update as `required_revision_id`.
 
         `doc` is a document ID or a docs.google.com URL. `fields` is an optional
         partial-response mask, e.g. "revisionId,tabs(tabProperties)".
@@ -40,7 +40,7 @@ def register(mcp, ctx):
         `tabs[].documentTab`; with false only the first tab fills the top-level `body`.
         `suggestions_view_mode` is one of SUGGESTIONS_INLINE,
         PREVIEW_SUGGESTIONS_ACCEPTED or PREVIEW_WITHOUT_SUGGESTIONS (default: what the
-        account's access allows). `account` is a label or email from list_accounts.
+        account's access allows). `account` is a label or email from accounts_list.
         """
         kwargs = {"documentId": resolve_file_id(doc), "includeTabsContent": include_tabs_content}
         if suggestions_view_mode is not None:
@@ -52,11 +52,11 @@ def register(mcp, ctx):
         return ctx.service(account, "docs").documents().get(**kwargs).execute()
 
     @ctx.tool(mcp)
-    def get_doc_outline(doc: str, tab_id: str | None = None, find: str | None = None,
+    def docs_outline(doc: str, tab_id: str | None = None, find: str | None = None,
                         account: str | None = None) -> dict:
         """List a Google Doc's structure compactly, or find a string's exact indexes.
 
-        Use this before update_doc to get valid indexes. Returns documentId,
+        Use this before docs_batch_update to get valid indexes. Returns documentId,
         revisionId, every tab (tabId, title), and for one tab (`tab_id`, default the
         first) each body element: kind (paragraph, table, section_break,
         table_of_contents), startIndex, endIndex, namedStyleType and headingLevel,
@@ -68,7 +68,7 @@ def register(mcp, ctx):
         in the tab's body with its absolute startIndex and endIndex, whether it sits
         in a suggestion, and the bold, italic and link state of its text.
         Indexes count UTF-16 code units, as the Docs API does.
-        `doc` is a document ID or URL. `account` is a label or email from list_accounts.
+        `doc` is a document ID or URL. `account` is a label or email from accounts_list.
         """
         data = ctx.service(account, "docs").documents().get(
             documentId=resolve_file_id(doc), includeTabsContent=True
@@ -76,7 +76,7 @@ def register(mcp, ctx):
         return find_text(data, find, tab_id) if find is not None else outline(data, tab_id)
 
     @ctx.tool(mcp, writes=True)
-    def update_doc(doc: str, requests: list[dict], required_revision_id: str | None = None,
+    def docs_batch_update(doc: str, requests: list[dict], required_revision_id: str | None = None,
                    target_revision_id: str | None = None, account: str | None = None) -> dict:
         """Send raw Docs API requests to a Google Doc in one atomic documents.batchUpdate.
 
@@ -88,19 +88,19 @@ def register(mcp, ctx):
         [{"insertText": {"location": {"index": 1}, "text": "Hello\\n"}}].
 
         Rules:
-        - Each request shifts the indexes after it. An index from get_doc_outline is
+        - Each request shifts the indexes after it. An index from docs_outline is
           valid only for the first request that touches that region, so order the
           requests from the highest index to the lowest.
         - When the doc has several tabs, add "tabId" to every location and range.
-        - Always pass `required_revision_id` (the revisionId from a fresh read_doc or
-          get_doc_outline) unless every request is replaceAllText. The call then fails
+        - Always pass `required_revision_id` (the revisionId from a fresh docs_read or
+          docs_outline) unless every request is replaceAllText. The call then fails
           instead of editing the wrong text when someone changed the doc meanwhile.
           `target_revision_id` instead merges your edits onto that revision; pass at
           most one of the two.
 
         Returns the replies (one per request) and the new requiredRevisionId for the
         next call. `doc` is a document ID or URL. `account` is a label or email from
-        list_accounts and must not be read-only.
+        accounts_list and must not be read-only.
         """
         if not isinstance(requests, list) or not requests:
             raise ValueError("requests must be a non-empty list of Docs API request objects.")
@@ -118,12 +118,12 @@ def register(mcp, ctx):
         }
 
     @ctx.tool(mcp, writes=True)
-    def append_text(doc: str, text: str, tab_id: str | None = None, account: str | None = None) -> dict:
+    def docs_append_text(doc: str, text: str, tab_id: str | None = None, account: str | None = None) -> dict:
         """Append plain text to the end of a Google Doc's body.
 
         `doc` is a document ID or URL. Start `text` with a newline to begin a new
-        paragraph. `tab_id` (from get_doc_outline) picks the tab; the default is the
-        first tab. `account` is a label or email from list_accounts and must not be read-only.
+        paragraph. `tab_id` (from docs_outline) picks the tab; the default is the
+        first tab. `account` is a label or email from accounts_list and must not be read-only.
         """
         doc_id = resolve_file_id(doc)
         location = {"tabId": tab_id} if tab_id else {}
@@ -134,13 +134,13 @@ def register(mcp, ctx):
         return {"appended_chars": len(text), "webViewLink": _link(ctx, account, doc_id)}
 
     @ctx.tool(mcp, writes=True)
-    def replace_text(doc: str, find: str, replace: str, match_case: bool = True,
+    def docs_replace_text(doc: str, find: str, replace: str, match_case: bool = True,
                      tab_id: str | None = None, account: str | None = None) -> dict:
         """Replace every occurrence of `find` with `replace` in a Google Doc.
 
         `doc` is a document ID or URL. `tab_id` limits the change to one tab; the
         default changes every tab. `account` is a label or email from
-        list_accounts and must not be read-only. Returns how many occurrences changed.
+        accounts_list and must not be read-only. Returns how many occurrences changed.
         """
         doc_id = resolve_file_id(doc)
         request = {"containsText": {"text": find, "matchCase": match_case}, "replaceText": replace}

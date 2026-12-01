@@ -115,7 +115,7 @@ def plan_create(title: str, mime_type: str | None, text_content: str | None,
 
 def update_request(title, description, starred, folder_color_rgb, locked, lock_reason,
                    writers_can_share) -> dict:
-    """Build the files.update body from the update_file arguments."""
+    """Build the files.update body from the drive_update arguments."""
     body: dict = {}
     if title is not None:
         body["name"] = title
@@ -142,9 +142,9 @@ def update_request(title, description, starred, folder_color_rgb, locked, lock_r
 def share_request(role: str, email_address: str | None, share_type: str, domain: str | None,
                   send_notification: bool, email_message: str | None,
                   expiration_time: str | None) -> tuple[dict, dict]:
-    """Validate share_file arguments and return (permission body, extra create params)."""
+    """Validate drive_share arguments and return (permission body, extra create params)."""
     if role == "owner":
-        raise ValueError("share_file cannot transfer ownership. Use reader, commenter or writer.")
+        raise ValueError("drive_share cannot transfer ownership. Use reader, commenter or writer.")
     if role not in SHARE_ROLES:
         raise ValueError(f"role must be one of {', '.join(SHARE_ROLES)}, not {role!r}.")
     if share_type not in SHARE_TYPES:
@@ -229,7 +229,7 @@ def safe_name(name: str, fallback: str) -> str:
 
 def register(mcp, ctx):
     @ctx.tool(mcp)
-    def search_files(query: str = "", page_size: int = 20, page_token: str | None = None,
+    def drive_search(query: str = "", page_size: int = 20, page_token: str | None = None,
                      order_by: str | None = None, rich_metadata: bool = False,
                      account: str | None = None) -> dict:
         """Search Google Drive (My Drive, shared with me, and shared drives) with a Drive query.
@@ -252,7 +252,7 @@ def register(mcp, ctx):
         Drive rejects order_by on fullText queries. Pass the returned nextPageToken as
         `page_token` to get the next page. `rich_metadata` adds owners, lastModifyingUser,
         shared, sharingUser, permissionIds and writersCanShare. `account` is a label or
-        email from list_accounts.
+        email from accounts_list.
         """
         params = dict(q=build_files_query(query), pageSize=max(1, min(page_size, 100)),
                       fields=f"nextPageToken,files({file_fields(rich_metadata)})",
@@ -268,13 +268,13 @@ def register(mcp, ctx):
         return out
 
     @ctx.tool(mcp)
-    def list_recent_files(order_by: str = "recency", page_size: int = 10,
+    def drive_list_recent(order_by: str = "recency", page_size: int = 10,
                           page_token: str | None = None, account: str | None = None) -> dict:
         """List the account's most recent Drive files, newest first. Trashed files are left out.
 
         `order_by` is 'recency' (latest of modified or viewed by the user), 'lastModified'
         (modified by anyone), or 'lastModifiedByMe'. Pass the returned nextPageToken as
-        `page_token` for more. `account` is a label or email from list_accounts.
+        `page_token` for more. `account` is a label or email from accounts_list.
         """
         params = dict(q="trashed = false", orderBy=recent_order(order_by),
                       pageSize=max(1, min(page_size, 100)),
@@ -289,20 +289,20 @@ def register(mcp, ctx):
         return out
 
     @ctx.tool(mcp)
-    def get_file_metadata(file: str, rich_metadata: bool = False, account: str | None = None) -> dict:
+    def drive_get_metadata(file: str, rich_metadata: bool = False, account: str | None = None) -> dict:
         """Get a Drive file's metadata: name, type, parents, size, dates, link and capabilities.
 
         `file` is a file ID or URL. The capabilities say whether this account can edit,
         comment, share, trash, download or move the file. `rich_metadata` adds owners,
         lastModifyingUser, shared, sharingUser, permissionIds and writersCanShare.
-        `account` is a label or email from list_accounts.
+        `account` is a label or email from accounts_list.
         """
         fields = f"{META_FIELDS},{RICH_FIELDS}" if rich_metadata else META_FIELDS
         return ctx.service(account, "drive").files().get(
             fileId=resolve_file_id(file), fields=fields, supportsAllDrives=True).execute()
 
     @ctx.tool(mcp)
-    def read_file_content(file: str, include_comments: bool = False, max_chars: int = 200_000,
+    def drive_read_content(file: str, include_comments: bool = False, max_chars: int = 200_000,
                           account: str | None = None):
         """Read a Drive file as text, or see it when it is an image.
 
@@ -310,11 +310,11 @@ def register(mcp, ctx):
         CSV per tab, and Google Slides as plain text. PDF, Word (.docx), Excel (.xlsx),
         PowerPoint (.pptx), plain text, CSV and JSON files are converted to text too.
         PNG, JPEG, GIF and WebP images (and Google Drawings) come back as an image.
-        Other types are refused, so use download_file_content for them.
+        Other types are refused, so use drive_download for them.
         Text longer than `max_chars` is cut and `truncated` is true.
         `include_comments` appends a `## Comments` section with open comments and replies.
         Returns name, mimeType, webViewLink, text and truncated. `file` is a file ID or URL.
-        `account` is a label or email from list_accounts.
+        `account` is a label or email from accounts_list.
         """
         drive = ctx.service(account, "drive")
         meta = get_file(drive, resolve_file_id(file), "id,name,mimeType,webViewLink,size")
@@ -329,7 +329,7 @@ def register(mcp, ctx):
         elif mime == dc.SLIDES_MIME:
             text = export_text(drive, fid, "text/plain")
         elif mime == dc.FOLDER_MIME:
-            raise ValueError(f"'{name}' is a folder. List its contents with search_files "
+            raise ValueError(f"'{name}' is a folder. List its contents with drive_search "
                              f"and the query \"'{fid}' in parents\".")
         elif mime == dc.DRAWING_MIME:
             return Image(data=dc.download(drive.files().export_media(fileId=fid, mimeType="image/png")),
@@ -345,14 +345,14 @@ def register(mcp, ctx):
             if kind in dc.IMAGE_FORMATS:
                 if size > IMAGE_LIMIT:
                     raise ValueError(f"The image is {size} bytes, over the {IMAGE_LIMIT} byte limit for "
-                                     "viewing. Use download_file_content with save_to instead.")
+                                     "viewing. Use drive_download with save_to instead.")
                 data = dc.download(drive.files().get_media(fileId=fid, supportsAllDrives=True))
                 return Image(data=data, format=dc.IMAGE_FORMATS[kind])
             if kind not in (dc.PDF_MIME, dc.DOCX_MIME, dc.XLSX_MIME, dc.PPTX_MIME) and not dc.is_text_mime(kind):
                 raise dc.unsupported(mime)
             if size > READ_DOWNLOAD_LIMIT:
                 raise ValueError(f"The file is {size} bytes, too large to read here. "
-                                 "Use download_file_content with save_to instead.")
+                                 "Use drive_download with save_to instead.")
             text = dc.extract_text(kind, dc.download(drive.files().get_media(fileId=fid, supportsAllDrives=True)))
         if include_comments:
             text = text.rstrip() + "\n\n" + render_comments(fetch_comments(drive, fid, limit=500))
@@ -361,7 +361,7 @@ def register(mcp, ctx):
                 "text": text, "truncated": truncated}
 
     @ctx.tool(mcp)
-    def download_file_content(file: str, export_mime_type: str | None = None,
+    def drive_download(file: str, export_mime_type: str | None = None,
                               revision_id: str | None = None, save_to: str | None = None,
                               account: str | None = None) -> dict:
         """Download a Drive file's bytes, either to a local path or inline as base64.
@@ -370,14 +370,14 @@ def register(mcp, ctx):
         exported: Docs as text/plain, Sheets as text/csv (first tab only), Slides as
         text/plain and Drawings as image/png, unless `export_mime_type` names another
         format (for example application/pdf, text/markdown, or the .docx, .xlsx or .pptx
-        mime type). `revision_id` (from list_file_revisions) downloads an older version,
+        mime type). `revision_id` (from drive_list_revisions) downloads an older version,
         which works only for files that are not Google Docs, Sheets or Slides.
 
         `save_to` is a path on this machine (~ is expanded). When it is an existing
         folder, the file is written inside it under its Drive name. Returns path and bytes.
         Without `save_to`, returns base64 content for files up to 1 MB and refuses larger
-        ones. Use read_file_content instead to read a file as text. `file` is a file ID
-        or URL. `account` is a label or email from list_accounts.
+        ones. Use drive_read_content instead to read a file as text. `file` is a file ID
+        or URL. `account` is a label or email from accounts_list.
         """
         drive = ctx.service(account, "drive")
         meta = get_file(drive, resolve_file_id(file), "id,name,mimeType,size")
@@ -431,10 +431,10 @@ def register(mcp, ctx):
                 "base64": base64.b64encode(data).decode("ascii")}
 
     @ctx.tool(mcp)
-    def get_file_permissions(file: str, account: str | None = None) -> dict:
+    def drive_get_permissions(file: str, account: str | None = None) -> dict:
         """List who can access a Drive file: each permission's id, type, role, email, domain,
         displayName and expirationTime. `file` is a file ID or URL. `account` is a label or
-        email from list_accounts.
+        email from accounts_list.
         """
         drive, fid = ctx.service(account, "drive"), resolve_file_id(file)
         perms, token = [], None
@@ -450,11 +450,11 @@ def register(mcp, ctx):
                 return {"permissions": perms}
 
     @ctx.tool(mcp)
-    def list_file_revisions(file: str, account: str | None = None) -> dict:
+    def drive_list_revisions(file: str, account: str | None = None) -> dict:
         """List a Drive file's revisions, oldest first: id, modifiedTime, lastModifyingUser,
-        size and keepForever. Pass a revision id to download_file_content to fetch an older
+        size and keepForever. Pass a revision id to drive_download to fetch an older
         version of a non-Google file. `file` is a file ID or URL. `account` is a label or
-        email from list_accounts.
+        email from accounts_list.
         """
         drive, fid = ctx.service(account, "drive"), resolve_file_id(file)
         revisions, token = [], None
@@ -471,14 +471,14 @@ def register(mcp, ctx):
                 return {"revisions": revisions}
 
     @ctx.tool(mcp)
-    def list_shared_drives(query: str = "", page_size: int = 20, page_token: str | None = None,
+    def drive_list_shared_drives(query: str = "", page_size: int = 20, page_token: str | None = None,
                            account: str | None = None) -> dict:
-        """List the shared drives this account belongs to.
+        """List the Google Drive shared drives this account belongs to.
 
         `query` is optional Drive shared-drive query syntax, for example
         "name contains 'Finance'" or "createdTime > '2026-01-01T00:00:00'". Search inside a
-        shared drive with search_files and "'<driveId>' in parents". Pass the returned
-        nextPageToken as `page_token` for more. `account` is a label or email from list_accounts.
+        shared drive with drive_search and "'<driveId>' in parents". Pass the returned
+        nextPageToken as `page_token` for more. `account` is a label or email from accounts_list.
         """
         params = dict(pageSize=max(1, min(page_size, 100)),
                       fields=f"nextPageToken,drives({DRIVE_FIELDS})")
@@ -493,9 +493,9 @@ def register(mcp, ctx):
         return out
 
     @ctx.tool(mcp)
-    def get_shared_drive_metadata(shared_drive_id: str, account: str | None = None) -> dict:
-        """Get a shared drive's name, creation time, restrictions and this account's capabilities.
-        `account` is a label or email from list_accounts.
+    def drive_get_shared_drive(shared_drive_id: str, account: str | None = None) -> dict:
+        """Get a Google Drive shared drive's name, creation time, restrictions and this account's capabilities.
+        `account` is a label or email from accounts_list.
         """
         return ctx.service(account, "drive").drives().get(
             driveId=shared_drive_id,
@@ -504,7 +504,7 @@ def register(mcp, ctx):
         ).execute()
 
     @ctx.tool(mcp, writes=True)
-    def create_file(title: str, parent_id: str | None = None, mime_type: str | None = None,
+    def drive_create(title: str, parent_id: str | None = None, mime_type: str | None = None,
                     text_content: str | None = None, local_path: str | None = None,
                     content_mime_type: str | None = None, convert: bool = True,
                     account: str | None = None) -> dict:
@@ -524,7 +524,7 @@ def register(mcp, ctx):
         it is. A `mime_type` of document, spreadsheet or presentation forces that
         conversion, and any other mime_type stores the upload under that type.
         `parent_id` is the folder to create it in (default My Drive). Returns id, name,
-        mimeType and webViewLink. `account` is a label or email from list_accounts and
+        mimeType and webViewLink. `account` is a label or email from accounts_list and
         must not be read-only.
         """
         target, content = plan_create(title, mime_type, text_content, local_path,
@@ -546,11 +546,11 @@ def register(mcp, ctx):
         return ctx.service(account, "drive").files().create(**params).execute()
 
     @ctx.tool(mcp, writes=True)
-    def copy_file(file: str, title: str | None = None, parent_id: str | None = None,
+    def drive_copy(file: str, title: str | None = None, parent_id: str | None = None,
                   account: str | None = None) -> dict:
         """Copy a Drive file. `title` names the copy (Drive's default is 'Copy of ...').
         `parent_id` is the destination folder (default: the original's folder). `file` is a
-        file ID or URL. `account` is a label or email from list_accounts and must not be
+        file ID or URL. `account` is a label or email from accounts_list and must not be
         read-only.
         """
         body: dict = {}
@@ -563,7 +563,7 @@ def register(mcp, ctx):
         ).execute()
 
     @ctx.tool(mcp, writes=True)
-    def update_file(file: str, title: str | None = None, description: str | None = None,
+    def drive_update(file: str, title: str | None = None, description: str | None = None,
                     parent_id: str | None = None, starred: bool | None = None,
                     folder_color_rgb: str | None = None, locked: bool | None = None,
                     lock_reason: str | None = None, writers_can_share: bool | None = None,
@@ -575,7 +575,7 @@ def register(mcp, ctx):
         `locked=True` makes the file read-only for everyone, with an optional
         `lock_reason`, and `locked=False` unlocks it. `writers_can_share=False` stops
         editors from sharing. Pass at least one change. `file` is a file ID or URL.
-        `account` is a label or email from list_accounts and must not be read-only.
+        `account` is a label or email from accounts_list and must not be read-only.
         """
         body = update_request(title, description, starred, folder_color_rgb, locked,
                               lock_reason, writers_can_share)
@@ -596,10 +596,10 @@ def register(mcp, ctx):
         return drive.files().update(**params).execute()
 
     @ctx.tool(mcp, writes=True)
-    def trash_file(file: str, account: str | None = None) -> dict:
+    def drive_trash(file: str, account: str | None = None) -> dict:
         """Move a Drive file or folder to the trash, where it can be restored for 30 days.
         This never deletes permanently. `file` is a file ID or URL. `account` is a label or
-        email from list_accounts and must not be read-only.
+        email from accounts_list and must not be read-only.
         """
         return ctx.service(account, "drive").files().update(
             fileId=resolve_file_id(file), body={"trashed": True},
@@ -607,7 +607,7 @@ def register(mcp, ctx):
         ).execute()
 
     @ctx.tool(mcp, writes=True)
-    def share_file(file: str, role: str, email_address: str | None = None, share_type: str = "user",
+    def drive_share(file: str, role: str, email_address: str | None = None, share_type: str = "user",
                    domain: str | None = None, send_notification: bool = True,
                    email_message: str | None = None, expiration_time: str | None = None,
                    account: str | None = None) -> dict:
@@ -619,7 +619,7 @@ def register(mcp, ctx):
         `send_notification` and `email_message` apply to user and group shares.
         `expiration_time` is an RFC 3339 time such as '2026-12-31T23:59:59Z'.
         Returns the new permission and the file's webViewLink. `file` is a file ID or URL.
-        `account` is a label or email from list_accounts and must not be read-only.
+        `account` is a label or email from accounts_list and must not be read-only.
         """
         body, extra = share_request(role, email_address, share_type, domain, send_notification,
                                     email_message, expiration_time)

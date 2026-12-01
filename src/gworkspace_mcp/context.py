@@ -11,7 +11,7 @@ only your own module.
    ``writes=True`` makes the tool refuse a read-only account before any Google
    call happens. Inside a tool body, ``ctx.require_write(account)`` does the
    same check by hand. Saving a Gmail draft is a write.
-   A tool that always sends email (``send_message``, say) uses
+   A tool that always sends email (``gmail_send``, say) uses
    ``@ctx.tool(mcp, sends=True)``. ``sends=True`` implies ``writes=True`` and
    also refuses a no-send account before any Google call. A read-only account
    counts as no-send. A tool that sends only sometimes (a reply or forward
@@ -20,7 +20,7 @@ only your own module.
    Google call.
 2. Give every tool that touches Google a last parameter
    ``account: str | None = None`` and pass it straight to ``ctx.service``.
-   Say in the docstring that it is a label or email from ``list_accounts``.
+   Say in the docstring that it is a label or email from ``accounts_list``.
 3. Get an authed API client with ``ctx.service(account, "drive")``. The API
    name is one of ``drive``, ``docs``, ``sheets``, ``slides``, ``gmail``,
    ``calendar`` (or ``oauth2``). The version defaults to the current one
@@ -49,13 +49,20 @@ only your own module.
    registration time, since the server must start with no accounts.
 9. Add tests under ``tests/`` that patch ``gworkspace_mcp.context.build`` so
    nothing reaches the network.
+10. Name each tool ``<service>_<action>``, where the service is one of
+    ``accounts``, ``drive``, ``docs``, ``sheets``, ``slides``, ``gmail`` or
+    ``calendar`` and matches the module (``comments.py`` tools are ``drive_``).
+    The function name is the tool name. Start the docstring with a sentence
+    that names the service and the action, because clients that search for
+    tools match names and descriptions. ``tests/test_server.py`` checks the
+    prefix and treats the action after it as a write or a read.
 
 Example::
 
     def register(mcp, ctx):
         @ctx.tool(mcp, writes=True)
-        def rename_file(file: str, name: str, account: str | None = None) -> dict:
-            \"\"\"Rename a Drive file. `account` is a label or email from list_accounts.\"\"\"
+        def drive_rename(file: str, name: str, account: str | None = None) -> dict:
+            \"\"\"Rename a Drive file. `account` is a label or email from accounts_list.\"\"\"
             f = ctx.service(account, "drive").files().update(
                 fileId=resolve_file_id(file), body={"name": name},
                 fields="id,name,webViewLink", supportsAllDrives=True,

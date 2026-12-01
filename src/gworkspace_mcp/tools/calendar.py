@@ -48,12 +48,12 @@ def register(mcp, ctx):
         return ctx.service(acct, "calendar").events()
 
     @ctx.tool(mcp)
-    def list_calendars(account: str | None = None) -> list[dict]:
+    def calendar_list_calendars(account: str | None = None) -> list[dict]:
         """List the calendars in the account's calendar list (its own, shared and subscribed ones).
 
         Returns id, summary, primary, accessRole, timeZone, backgroundColor and selected.
         Pass an id as calendar_id to the other calendar tools. `account` is a label or
-        email from list_accounts.
+        email from accounts_list.
         """
         acct = ctx.account(account)
         svc = ctx.service(acct, "calendar")
@@ -72,21 +72,21 @@ def register(mcp, ctx):
                 return out
 
     @ctx.tool(mcp)
-    def list_events(calendar_id: str = "primary", time_min: str | None = None,
+    def calendar_list_events(calendar_id: str = "primary", time_min: str | None = None,
                     time_max: str | None = None, query: str | None = None, max_results: int = 50,
                     page_token: str | None = None, single_events: bool = True,
                     show_deleted: bool = False, account: str | None = None) -> dict:
-        """List events on a calendar between time_min and time_max (default: now to 7 days from now).
+        """List calendar events on a calendar between time_min and time_max (default: now to 7 days from now).
 
         Times are RFC 3339 date-times with an offset, date-times without one (read in the
         calendar's time zone), or plain dates (midnight in the calendar's time zone).
         `query` is free text matched against summary, description, location and attendees.
         single_events expands recurring events into instances ordered by start time. At
         most 250 events come back per call; pass nextPageToken as page_token for more.
-        Event ids from here go to get_event, update_event, delete_event, respond_to_event
-        and move_event. Each event has start and end as Google gives them plus
+        Event ids from here go to calendar_get_event, calendar_update_event,
+        calendar_delete_event, calendar_respond and calendar_move_event. Each event has start and end as Google gives them plus
         startLocal and endLocal in the calendar's time zone. `account` is a label or
-        email from list_accounts.
+        email from accounts_list.
         """
         acct = ctx.account(account)
         zone = calendar_zone(acct, calendar_id)
@@ -114,10 +114,10 @@ def register(mcp, ctx):
         return out
 
     @ctx.tool(mcp)
-    def get_event(event_id: str, calendar_id: str = "primary", account: str | None = None) -> dict:
-        """Get one event by id (from list_events), with attendees, conference link and recurrence.
+    def calendar_get_event(event_id: str, calendar_id: str = "primary", account: str | None = None) -> dict:
+        """Get one calendar event by id (from calendar_list_events), with attendees, conference link and recurrence.
 
-        `account` is a label or email from list_accounts.
+        `account` is a label or email from accounts_list.
         """
         acct = ctx.account(account)
         zone = calendar_zone(acct, calendar_id)
@@ -138,7 +138,7 @@ def register(mcp, ctx):
         return out
 
     @ctx.tool(mcp)
-    def query_free_busy(time_min: str, time_max: str, calendars: list[str] | None = None,
+    def calendar_free_busy(time_min: str, time_max: str, calendars: list[str] | None = None,
                         time_zone: str | None = None, account: str | None = None) -> dict:
         """Show busy blocks between time_min and time_max for calendars or people.
 
@@ -146,7 +146,7 @@ def register(mcp, ctx):
         primary calendar). A calendar the account cannot read comes back with errors
         instead of busy blocks. Times are RFC 3339, or naive date-times and dates read in
         time_zone (an IANA name) or else the primary calendar's zone. `account` is a
-        label or email from list_accounts.
+        label or email from accounts_list.
         """
         acct = ctx.account(account)
         zone = time_zone or calendar_zone(acct, "primary")
@@ -163,11 +163,11 @@ def register(mcp, ctx):
         return {"timeZone": zone, "calendars": out}
 
     @ctx.tool(mcp)
-    def find_meeting_times(duration_minutes: int, attendees: list[str], time_min: str, time_max: str,
+    def calendar_find_meeting_times(duration_minutes: int, attendees: list[str], time_min: str, time_max: str,
                            working_hours_start: str = "09:00", working_hours_end: str = "17:00",
                            time_zone: str | None = None, include_weekends: bool = False,
                            max_results: int = 10, account: str | None = None) -> dict:
-        """Find open times when the account and attendees are all free for duration_minutes.
+        """Find open calendar times when the account and attendees are all free for duration_minutes.
 
         Reads free/busy for the account's primary calendar and each attendee email, then
         returns free gaps of at least the duration inside working hours (HH:MM, in
@@ -175,7 +175,7 @@ def register(mcp, ctx):
         include_weekends is set). Each gap starts on a 15-minute boundary and may run
         longer than the duration. Attendees whose calendars cannot be read are listed in
         `unreadable`, and the slots ignore their schedules. `account` is a label or email
-        from list_accounts.
+        from accounts_list.
         """
         acct = ctx.account(account)
         zone = time_zone or calendar_zone(acct, "primary")
@@ -220,7 +220,7 @@ def register(mcp, ctx):
         return out
 
     @ctx.tool(mcp, writes=True)
-    def create_event(summary: str, start: str, end: str | None = None, calendar_id: str = "primary",
+    def calendar_create_event(summary: str, start: str, end: str | None = None, calendar_id: str = "primary",
                      time_zone: str | None = None, description: str | None = None,
                      location: str | None = None, attendees: list[str] | None = None,
                      optional_attendees: list[str] | None = None, recurrence: list[str] | None = None,
@@ -243,7 +243,7 @@ def register(mcp, ctx):
         all, externalOnly or none, and defaults to all with guests and none without. A
         no-send account refuses any change that emails guests. If that happens, retry with
         send_updates="none" (the guests will not be emailed) or ask the user. `account`
-        is a label or email from list_accounts.
+        is a label or email from accounts_list.
         """
         acct = ctx.account(account)
         guests = ce.new_attendees(attendees, optional_attendees)
@@ -274,7 +274,7 @@ def register(mcp, ctx):
         return (event.get("start") or {}).get("timeZone") or fallback
 
     @ctx.tool(mcp, writes=True)
-    def update_event(event_id: str, calendar_id: str = "primary", summary: str | None = None,
+    def calendar_update_event(event_id: str, calendar_id: str = "primary", summary: str | None = None,
                      start: str | None = None, end: str | None = None, time_zone: str | None = None,
                      description: str | None = None, location: str | None = None,
                      add_attendees: list[str] | None = None, remove_attendees: list[str] | None = None,
@@ -283,9 +283,9 @@ def register(mcp, ctx):
                      visibility: str | None = None, show_as_busy: bool | None = None,
                      send_updates: str | None = None, scope: str = "this",
                      account: str | None = None) -> dict:
-        """Change fields of an event (id from list_events). Only the fields you pass change.
+        """Change fields of a calendar event (id from calendar_list_events). Only the fields you pass change.
 
-        Times use the same formats as create_event (RFC 3339, naive date-times read in
+        Times use the same formats as calendar_create_event (RFC 3339, naive date-times read in
         time_zone or the event's zone, or plain dates for all day). Moving start without
         an end keeps the event's length. add_attendees and remove_attendees edit the
         current guest list. For a recurring event, scope="this" changes only this
@@ -294,7 +294,7 @@ def register(mcp, ctx):
         Guests are emailed about the change by default when the event has any. send_updates
         is all, externalOnly or none. A no-send account refuses any change that emails
         guests. If that happens, retry with send_updates="none" (the guests will not be
-        emailed) or ask the user. `account` is a label or email from list_accounts.
+        emailed) or ask the user. `account` is a label or email from accounts_list.
         """
         acct = ctx.account(account)
         ce.check_choice("scope", scope, ("this", "series"))
@@ -384,14 +384,14 @@ def register(mcp, ctx):
         return effective
 
     @ctx.tool(mcp, writes=True)
-    def delete_event(event_id: str, calendar_id: str = "primary", send_updates: str | None = None,
+    def calendar_delete_event(event_id: str, calendar_id: str = "primary", send_updates: str | None = None,
                      account: str | None = None) -> dict:
-        """Delete an event (id from list_events). For a recurring instance id, only that instance goes.
+        """Delete a calendar event (id from calendar_list_events). For a recurring instance id, only that instance goes.
 
         Guests are emailed a cancellation by default when the event has any. send_updates
         is all, externalOnly or none. A no-send account refuses any change that emails
         guests. If that happens, retry with send_updates="none" (the guests will not be
-        emailed) or ask the user. `account` is a label or email from list_accounts.
+        emailed) or ask the user. `account` is a label or email from accounts_list.
         """
         acct = ctx.account(account)
         effective = existing_send_updates(acct, calendar_id, event_id, send_updates)
@@ -400,15 +400,15 @@ def register(mcp, ctx):
         return {"deleted": event_id, "calendarId": calendar_id, "sendUpdates": effective}
 
     @ctx.tool(mcp, writes=True)
-    def respond_to_event(event_id: str, response: str, calendar_id: str = "primary",
+    def calendar_respond(event_id: str, response: str, calendar_id: str = "primary",
                          comment: str | None = None, send_updates: str | None = None,
                          account: str | None = None) -> dict:
-        """Answer an invitation (id from list_events) with accepted, declined or tentative.
+        """Answer a calendar invitation (id from calendar_list_events) with accepted, declined or tentative.
 
         Changes only the account's own response and optional comment. The organizer is
         emailed the answer by default (send_updates defaults to all). A no-send account
         refuses that. If that happens, retry with send_updates="none" (the organizer will
-        not be emailed) or ask the user. `account` is a label or email from list_accounts.
+        not be emailed) or ask the user. `account` is a label or email from accounts_list.
         """
         acct = ctx.account(account)
         ce.check_choice("response", response, ce.RESPONSES)
@@ -429,25 +429,25 @@ def register(mcp, ctx):
                 "sendUpdates": effective}
 
     @ctx.tool(mcp, writes=True)
-    def quick_add_event(text: str, calendar_id: str = "primary", account: str | None = None) -> dict:
-        """Create an event from a sentence such as "Lunch with Ana tomorrow 12:30pm at Cafe Rio".
+    def calendar_quick_add(text: str, calendar_id: str = "primary", account: str | None = None) -> dict:
+        """Create a calendar event from a sentence such as "Lunch with Ana tomorrow 12:30pm at Cafe Rio".
 
         Google parses the text. It never emails invitations. `account` is a label or email
-        from list_accounts.
+        from accounts_list.
         """
         acct = ctx.account(account)
         event = events_api(acct).quickAdd(calendarId=calendar_id, text=text, sendUpdates="none").execute()
         return ce.compact_event(event, calendar_zone(acct, calendar_id), acct.email)
 
     @ctx.tool(mcp, writes=True)
-    def move_event(event_id: str, destination_calendar_id: str, calendar_id: str = "primary",
+    def calendar_move_event(event_id: str, destination_calendar_id: str, calendar_id: str = "primary",
                    send_updates: str | None = None, account: str | None = None) -> dict:
-        """Move an event (id from list_events) to another calendar, changing its organizer calendar.
+        """Move a calendar event (id from calendar_list_events) to another calendar, changing its organizer calendar.
 
         Guests are emailed about the change by default when the event has any. send_updates
         is all, externalOnly or none. A no-send account refuses any change that emails
         guests. If that happens, retry with send_updates="none" (the guests will not be
-        emailed) or ask the user. `account` is a label or email from list_accounts.
+        emailed) or ask the user. `account` is a label or email from accounts_list.
         """
         acct = ctx.account(account)
         effective = existing_send_updates(acct, calendar_id, event_id, send_updates)

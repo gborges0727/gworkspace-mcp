@@ -46,7 +46,7 @@ COMPOSE_DOC = """
         `reply_to_message_id` threads the message as a reply to that message.
         `from_address` is one of the account's send-as addresses (default: the account's
         default address). `include_signature` appends that address's Gmail signature.
-        `account` is a label or email from list_accounts."""
+        `account` is a label or email from accounts_list."""
 
 COLOR_DOC = """
         Gmail accepts only colors from its label palette, given as lowercase hex such as
@@ -56,7 +56,7 @@ COLOR_DOC = """
         #149e60, #3dc789, #3c78d8, #8e63ce, #e07798, #ac2b16, #cf8933, #d5ae49, #0b804b,
         #2a9c68, #285bac, #653e9b, #b65775, #822111, #a46a21, #aa8831, #076239, #1a764d,
         #1c4587, #41236d, #83334c. A color needs both background_color and text_color.
-        `account` is a label or email from list_accounts."""
+        `account` is a label or email from accounts_list."""
 
 
 def with_doc(extra: str):
@@ -224,15 +224,15 @@ def register(mcp, ctx):
                 listing = label_listing(svc)
             lab = find_label(value, listing)
             if lab is None:
-                raise ValueError(f"No label named or with id {value!r}. Call list_labels to see the "
-                                 "labels, or create_label to make it.")
+                raise ValueError(f"No label named or with id {value!r}. Call gmail_list_labels to see the "
+                                 "labels, or gmail_create_label to make it.")
             out.append(lab["id"])
         return out
 
     def resolve_label(svc, value: str) -> dict:
         lab = find_label(value, label_listing(svc))
         if lab is None:
-            raise ValueError(f"No label named or with id {value!r}. Call list_labels to see the labels.")
+            raise ValueError(f"No label named or with id {value!r}. Call gmail_list_labels to see the labels.")
         return lab
 
     def label_color(background_color, text_color, current: dict | None = None) -> dict | None:
@@ -255,7 +255,7 @@ def register(mcp, ctx):
     # ---- read tools ------------------------------------------------------------------
 
     @ctx.tool(mcp)
-    def search_threads(query: str = "", page_size: int = 20, page_token: str | None = None,
+    def gmail_search(query: str = "", page_size: int = 20, page_token: str | None = None,
                        include_trash: bool = False, view: str = "minimal",
                        account: str | None = None) -> dict:
         """Search Gmail threads with Gmail search syntax, newest first.
@@ -279,8 +279,8 @@ def register(mcp, ctx):
         messageCount, viewUrl and its latest messages, up to 5, each with id, from, to, cc,
         date, subject, snippet and labelIds) or `summary` (the same fields for the latest
         message only). `page_size` is at most 50. Pass `nextPageToken` back as
-        `page_token` for more. Read a whole thread with get_thread.
-        `account` is a label or email from list_accounts.
+        `page_token` for more. Read a whole thread with gmail_get_thread.
+        `account` is a label or email from accounts_list.
         """
         if view not in VIEWS:
             raise ValueError(f"Unknown view {view!r}. Use one of: {', '.join(VIEWS)}.")
@@ -315,14 +315,14 @@ def register(mcp, ctx):
         return out
 
     @ctx.tool(mcp)
-    def get_thread(thread_id: str, message_format: str = "plain_text", account: str | None = None) -> dict:
+    def gmail_get_thread(thread_id: str, message_format: str = "plain_text", account: str | None = None) -> dict:
         """Read every message in a Gmail thread, oldest first. Drafts in the thread are left out.
 
         `message_format` is `metadata` (from, to, cc, date and labelIds), `minimal` (plus
         subject and snippet), `plain_text` (plus the text body and an attachments list of
         attachmentId, partId, filename, mimeType and size) or `full` (plus the HTML body).
         HTML-only messages get a text rendering as their body. Read an attachment with
-        read_attachment. `account` is a label or email from list_accounts.
+        gmail_read_attachment. `account` is a label or email from accounts_list.
         """
         if message_format not in FORMATS:
             raise ValueError(f"Unknown message_format {message_format!r}. Use one of: {', '.join(FORMATS)}.")
@@ -337,13 +337,13 @@ def register(mcp, ctx):
                 "messageCount": len(messages), "messages": messages}
 
     @ctx.tool(mcp)
-    def get_message(message_id: str, message_format: str = "plain_text", account: str | None = None) -> dict:
+    def gmail_get_message(message_id: str, message_format: str = "plain_text", account: str | None = None) -> dict:
         """Read one Gmail message.
 
         `message_format` is `metadata` (from, to, cc, date and labelIds), `minimal` (plus
         subject and snippet), `plain_text` (plus the text body and an attachments list of
         attachmentId, partId, filename, mimeType and size) or `full` (plus the HTML body).
-        `account` is a label or email from list_accounts.
+        `account` is a label or email from accounts_list.
         """
         if message_format not in FORMATS:
             raise ValueError(f"Unknown message_format {message_format!r}. Use one of: {', '.join(FORMATS)}.")
@@ -354,14 +354,14 @@ def register(mcp, ctx):
         return render_message(msg, email_of(account), message_format, None if light else fetcher(svc, message_id))
 
     @ctx.tool(mcp)
-    def list_drafts(query: str = "", page_size: int = 20, page_token: str | None = None,
+    def gmail_list_drafts(query: str = "", page_size: int = 20, page_token: str | None = None,
                     account: str | None = None) -> dict:
         """List Gmail drafts, newest first, with recipients, subject and snippet.
 
-        `query` uses Gmail search syntax (see search_threads), for example `to:alice` or
+        `query` uses Gmail search syntax (see gmail_search), for example `to:alice` or
         `subject:proposal`. `page_size` is at most 50. Pass `nextPageToken` back as
-        `page_token` for more. Read one with get_draft. `account` is a label or email from
-        list_accounts.
+        `page_token` for more. Read one with gmail_get_draft. `account` is a label or email from
+        accounts_list.
         """
         svc = gmail(account)
         resp = users(svc).drafts().list(userId="me", q=query or None, maxResults=page_size_of(page_size),
@@ -383,11 +383,11 @@ def register(mcp, ctx):
         return result
 
     @ctx.tool(mcp)
-    def get_draft(draft_id: str, account: str | None = None) -> dict:
+    def gmail_get_draft(draft_id: str, account: str | None = None) -> dict:
         """Read one Gmail draft: recipients (including bcc), subject, text body, HTML body and attachments.
 
-        `draft_id` comes from list_drafts or create_draft. `account` is a label or email
-        from list_accounts.
+        `draft_id` comes from gmail_list_drafts or gmail_create_draft. `account` is a label or email
+        from accounts_list.
         """
         svc = gmail(account)
         draft = users(svc).drafts().get(userId="me", id=draft_id, format="full").execute()
@@ -396,11 +396,11 @@ def register(mcp, ctx):
                 **render_message(message, email_of(account), "full", fetcher(svc, message.get("id")))}
 
     @ctx.tool(mcp)
-    def list_labels(account: str | None = None) -> dict:
+    def gmail_list_labels(account: str | None = None) -> dict:
         """List Gmail labels (system and user) with id, name, type, message counts and color.
 
         Use a label's display name in search queries (`label:"Client Work"`) and either
-        its id or name with update_labels. `account` is a label or email from list_accounts.
+        its id or name with gmail_update_labels. `account` is a label or email from accounts_list.
         """
         svc = gmail(account)
         listing = label_listing(svc)
@@ -413,12 +413,12 @@ def register(mcp, ctx):
         return {"labels": out}
 
     @ctx.tool(mcp)
-    def read_attachment(message_id: str, attachment_id: str | None = None, filename: str | None = None,
+    def gmail_read_attachment(message_id: str, attachment_id: str | None = None, filename: str | None = None,
                         save_to: str | None = None, as_text: bool = True, account: str | None = None):
         """Read or save one attachment of a Gmail message.
 
         Pick the attachment by `attachment_id` (or its `partId`) or by `filename`, both
-        from get_message or get_thread. When neither matches, the result lists the
+        from gmail_get_message or gmail_get_thread. When neither matches, the result lists the
         message's attachments instead.
         With `save_to` (a path on this machine, ~ expanded; an existing folder means the
         attachment's filename inside it) the bytes are written there and path and bytes
@@ -426,7 +426,7 @@ def register(mcp, ctx):
         files come back as text, and PNG, JPEG, GIF and WebP images come back as an image.
         Other types need `save_to`. With `as_text` false and no `save_to`, files up to
         1 MB come back as base64. Attachments over 25 MB are refused.
-        `account` is a label or email from list_accounts.
+        `account` is a label or email from accounts_list.
         """
         svc = gmail(account)
         msg = users(svc).messages().get(userId="me", id=message_id, format="full").execute()
@@ -441,7 +441,7 @@ def register(mcp, ctx):
         data = None
         if match is None and attachment_id and not filename and atts:
             # Gmail can hand out a different attachmentId on each read of a message, so an
-            # id from an earlier get_message may not appear in this listing but still work.
+            # id from an earlier gmail_get_message may not appear in this listing but still work.
             try:
                 data = fetch(attachment_id)
             except HttpError:
@@ -502,7 +502,7 @@ def register(mcp, ctx):
 
     @ctx.tool(mcp, writes=True)
     @with_doc(COMPOSE_DOC)
-    def create_draft(to: list[str] | None = None, subject: str = "", body: str | None = None,
+    def gmail_create_draft(to: list[str] | None = None, subject: str = "", body: str | None = None,
                      html_body: str | None = None, cc: list[str] | None = None, bcc: list[str] | None = None,
                      attachments: list[dict] | None = None, reply_to_message_id: str | None = None,
                      from_address: str | None = None, include_signature: bool = False,
@@ -520,7 +520,7 @@ def register(mcp, ctx):
 
     @ctx.tool(mcp, writes=True)
     @with_doc(COMPOSE_DOC)
-    def update_draft(draft_id: str, to: list[str] | None = None, subject: str = "", body: str | None = None,
+    def gmail_update_draft(draft_id: str, to: list[str] | None = None, subject: str = "", body: str | None = None,
                      html_body: str | None = None, cc: list[str] | None = None, bcc: list[str] | None = None,
                      attachments: list[dict] | None = None, reply_to_message_id: str | None = None,
                      from_address: str | None = None, include_signature: bool = False,
@@ -529,7 +529,7 @@ def register(mcp, ctx):
 
         The new content fully replaces the old draft: every field, including recipients,
         subject, body and attachments, is rebuilt from these arguments, so pass everything
-        the draft should keep (read it first with get_draft). A draft that was a reply
+        the draft should keep (read it first with gmail_get_draft). A draft that was a reply
         stays in its thread.
         """
         svc = gmail(account)
@@ -550,26 +550,26 @@ def register(mcp, ctx):
         return draft_result(draft, account, sent=False)
 
     @ctx.tool(mcp, writes=True)
-    def delete_draft(draft_id: str, account: str | None = None) -> dict:
+    def gmail_delete_draft(draft_id: str, account: str | None = None) -> dict:
         """Delete a Gmail draft permanently. Sent mail is not affected.
 
-        `account` is a label or email from list_accounts.
+        `account` is a label or email from accounts_list.
         """
         users(gmail(account)).drafts().delete(userId="me", id=draft_id).execute()
         return {"draftId": draft_id, "deleted": True}
 
     @ctx.tool(mcp, sends=True)
     @with_doc(COMPOSE_DOC)
-    def send_message(to: list[str] | None = None, subject: str = "", body: str | None = None,
+    def gmail_send(to: list[str] | None = None, subject: str = "", body: str | None = None,
                      html_body: str | None = None, cc: list[str] | None = None, bcc: list[str] | None = None,
                      attachments: list[dict] | None = None, reply_to_message_id: str | None = None,
                      from_address: str | None = None, include_signature: bool = False,
                      draft_id: str | None = None, account: str | None = None) -> dict:
-        """Send an email now, or send an existing draft.
+        """Send a Gmail email now, or send an existing Gmail draft.
 
         With `draft_id`, sends that draft exactly as saved; pass no other content then.
-        The account may be set up as no-send (list_accounts shows no_send). Then this tool
-        refuses, so save the message with create_draft instead and tell the user it is
+        The account may be set up as no-send (accounts_list shows no_send). Then this tool
+        refuses, so save the message with gmail_create_draft instead and tell the user it is
         waiting in their Drafts.
         """
         content = (to, cc, bcc, subject, body, html_body, attachments, reply_to_message_id,
@@ -578,7 +578,7 @@ def register(mcp, ctx):
         if draft_id:
             if any(content):
                 raise ValueError("Pass either draft_id (to send a saved draft as is) or message content, not both. "
-                                 "To change the draft first, call update_draft.")
+                                 "To change the draft first, call gmail_update_draft.")
             svc = gmail(account)
             resp = users(svc).drafts().send(userId="me", body={"id": draft_id}).execute()
             return sent_result(resp, account, sent=True)
@@ -609,7 +609,7 @@ def register(mcp, ctx):
         return sent_result(resp, account, sent=True)
 
     @ctx.tool(mcp, writes=True)
-    def reply(message_id: str, body: str | None = None, html_body: str | None = None, reply_all: bool = False,
+    def gmail_reply(message_id: str, body: str | None = None, html_body: str | None = None, reply_all: bool = False,
               to: list[str] | None = None, cc: list[str] | None = None, bcc: list[str] | None = None,
               attachments: list[dict] | None = None, include_signature: bool = False,
               as_draft: bool = False, account: str | None = None) -> dict:
@@ -621,11 +621,11 @@ def register(mcp, ctx):
         address the original was sent to when that is one of the account's send-as
         addresses.
         `body` is plain text and must not use Markdown. Use `html_body` for formatting.
-        `attachments` takes the same dicts as send_message.
+        `attachments` takes the same dicts as gmail_send.
         `as_draft` saves the reply as a draft in the thread instead of sending it. The
-        account may be set up as no-send (list_accounts shows no_send). Then sending is
+        account may be set up as no-send (accounts_list shows no_send). Then sending is
         refused, so call again with as_draft=true and tell the user the reply is waiting
-        in Drafts. `account` is a label or email from list_accounts.
+        in Drafts. `account` is a label or email from accounts_list.
         """
         if not as_draft:
             ctx.require_send(account)
@@ -654,7 +654,7 @@ def register(mcp, ctx):
         return deliver(svc, raw, orig.get("threadId"), as_draft, account)
 
     @ctx.tool(mcp, writes=True)
-    def forward(message_id: str, to: list[str], forward_text: str | None = None, html_body: str | None = None,
+    def gmail_forward(message_id: str, to: list[str], forward_text: str | None = None, html_body: str | None = None,
                 cc: list[str] | None = None, bcc: list[str] | None = None, attachments: list[dict] | None = None,
                 include_signature: bool = False, as_draft: bool = False, account: str | None = None) -> dict:
         """Forward a Gmail message with its attachments to new recipients.
@@ -663,12 +663,12 @@ def register(mcp, ctx):
         not use Markdown. Use `html_body` for a formatted note. The subject gets "Fwd: ",
         and the original's From, Date, Subject and To appear in a forwarded-message
         header above its body. The original's attachments are attached again, and
-        `attachments` (same dicts as send_message) adds more. All attachments together
+        `attachments` (same dicts as gmail_send) adds more. All attachments together
         may total 25 MB.
         `as_draft` saves the forward as a draft instead of sending it. The account may be
-        set up as no-send (list_accounts shows no_send). Then sending is refused, so call
+        set up as no-send (accounts_list shows no_send). Then sending is refused, so call
         again with as_draft=true and tell the user the forward is waiting in Drafts.
-        `account` is a label or email from list_accounts.
+        `account` is a label or email from accounts_list.
         """
         if not as_draft:
             ctx.require_send(account)
@@ -706,17 +706,17 @@ def register(mcp, ctx):
     # ---- labels and organizing -------------------------------------------------------
 
     @ctx.tool(mcp, writes=True)
-    def update_labels(add_label_ids: list[str] | None = None, remove_label_ids: list[str] | None = None,
+    def gmail_update_labels(add_label_ids: list[str] | None = None, remove_label_ids: list[str] | None = None,
                       message_id: str | None = None, thread_id: str | None = None,
                       account: str | None = None) -> dict:
-        """Add or remove labels on one message or a whole thread. Pass exactly one of message_id or thread_id.
+        """Add or remove Gmail labels on one message or a whole thread. Pass exactly one of message_id or thread_id.
 
         Labels are ids or display names (matched without regard to case). System labels
         pass through as is: INBOX, UNREAD, STARRED, IMPORTANT, SPAM, TRASH and CATEGORY_*
         (CATEGORY_PERSONAL, CATEGORY_SOCIAL, CATEGORY_PROMOTIONS, CATEGORY_UPDATES,
         CATEGORY_FORUMS). Common actions: archive = remove INBOX, mark read = remove
-        UNREAD, mark unread = add UNREAD, star = add STARRED. Use trash and mark_spam for
-        those moves. `account` is a label or email from list_accounts.
+        UNREAD, mark unread = add UNREAD, star = add STARRED. Use gmail_trash and gmail_mark_spam for
+        those moves. `account` is a label or email from accounts_list.
         """
         kind, target_id = one_target(message_id, thread_id)
         if not add_label_ids and not remove_label_ids:
@@ -739,12 +739,12 @@ def register(mcp, ctx):
                 "viewUrl": view_url(email, resp.get("id", target_id))}
 
     @ctx.tool(mcp, writes=True)
-    def trash(message_id: str | None = None, thread_id: str | None = None, restore: bool = False,
+    def gmail_trash(message_id: str | None = None, thread_id: str | None = None, restore: bool = False,
               account: str | None = None) -> dict:
-        """Move a message or a whole thread to Trash, or take it back out with restore=true.
+        """Move a Gmail message or a whole thread to Trash, or take it back out with restore=true.
 
         Pass exactly one of message_id or thread_id. Gmail empties Trash after 30 days;
-        this tool never deletes permanently. `account` is a label or email from list_accounts.
+        this tool never deletes permanently. `account` is a label or email from accounts_list.
         """
         kind, target_id = one_target(message_id, thread_id)
         resource = getattr(users(gmail(account)), kind)()
@@ -753,12 +753,12 @@ def register(mcp, ctx):
         return {**labels_result(resp, kind, target_id, account), "trashed": not restore}
 
     @ctx.tool(mcp, writes=True)
-    def mark_spam(message_id: str | None = None, thread_id: str | None = None, not_spam: bool = False,
+    def gmail_mark_spam(message_id: str | None = None, thread_id: str | None = None, not_spam: bool = False,
                   account: str | None = None) -> dict:
-        """Mark a message or a whole thread as spam, or with not_spam=true move it back to the inbox.
+        """Mark a Gmail message or a whole thread as spam, or with not_spam=true move it back to the inbox.
 
         Spam adds SPAM and removes INBOX. not_spam removes SPAM and adds INBOX. Pass
-        exactly one of message_id or thread_id. `account` is a label or email from list_accounts.
+        exactly one of message_id or thread_id. `account` is a label or email from accounts_list.
         """
         kind, target_id = one_target(message_id, thread_id)
         body = ({"addLabelIds": ["INBOX"], "removeLabelIds": ["SPAM"]} if not_spam
@@ -771,7 +771,7 @@ def register(mcp, ctx):
 
     @ctx.tool(mcp, writes=True)
     @with_doc(COLOR_DOC)
-    def create_label(name: str, background_color: str | None = None, text_color: str | None = None,
+    def gmail_create_label(name: str, background_color: str | None = None, text_color: str | None = None,
                      show_in_label_list: bool = True, show_in_message_list: bool = True,
                      account: str | None = None) -> dict:
         """Create a Gmail label. Nest it under another label with a slash, as in "Clients/Acme".
@@ -785,7 +785,7 @@ def register(mcp, ctx):
 
     @ctx.tool(mcp, writes=True)
     @with_doc(COLOR_DOC)
-    def update_label(label: str, new_name: str | None = None, background_color: str | None = None,
+    def gmail_update_label(label: str, new_name: str | None = None, background_color: str | None = None,
                      text_color: str | None = None, show_in_label_list: bool | None = None,
                      show_in_message_list: bool | None = None, account: str | None = None) -> dict:
         """Rename, recolor or change the visibility of a Gmail label. `label` is its id or name.
@@ -809,12 +809,12 @@ def register(mcp, ctx):
         return compact_label(users(svc).labels().patch(userId="me", id=lab["id"], body=body).execute())
 
     @ctx.tool(mcp, writes=True)
-    def delete_label(label: str, account: str | None = None) -> dict:
-        """Delete a user label. `label` is its id or name.
+    def gmail_delete_label(label: str, account: str | None = None) -> dict:
+        """Delete a Gmail user label. `label` is its id or name.
 
         The messages keep everything else and only lose this label. System labels
         (INBOX, SENT and so on) cannot be deleted. `account` is a label or email from
-        list_accounts.
+        accounts_list.
         """
         if is_system_label(label):
             raise ValueError(f"{label!r} is a system label, which cannot be deleted.")

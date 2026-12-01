@@ -177,7 +177,7 @@ def test_read_doc_passes_parameters(docs):
     mcp, build = docs
     documents = build.return_value.documents.return_value
     documents.get.return_value.execute.return_value = {"documentId": DOC_ID, "revisionId": "r"}
-    call(mcp, "read_doc", {"doc": f"https://docs.google.com/document/d/{DOC_ID}/edit",
+    call(mcp, "docs_read", {"doc": f"https://docs.google.com/document/d/{DOC_ID}/edit",
                            "fields": "revisionId", "include_tabs_content": False,
                            "suggestions_view_mode": "PREVIEW_WITHOUT_SUGGESTIONS"})
     build.assert_called_once_with("docs", "v1", credentials=mock.ANY, cache_discovery=False)
@@ -190,14 +190,14 @@ def test_read_doc_defaults(docs):
     mcp, build = docs
     documents = build.return_value.documents.return_value
     documents.get.return_value.execute.return_value = {"documentId": DOC_ID}
-    call(mcp, "read_doc", {"doc": DOC_ID})
+    call(mcp, "docs_read", {"doc": DOC_ID})
     documents.get.assert_called_once_with(documentId=DOC_ID, includeTabsContent=True)
 
 
 def test_read_doc_rejects_bad_suggestions_mode(docs):
     mcp, build = docs
     with pytest.raises(ToolError, match="SUGGESTIONS_INLINE"):
-        call(mcp, "read_doc", {"doc": DOC_ID, "suggestions_view_mode": "inline"})
+        call(mcp, "docs_read", {"doc": DOC_ID, "suggestions_view_mode": "inline"})
     build.return_value.documents.return_value.get.assert_not_called()
 
 
@@ -205,10 +205,10 @@ def test_get_doc_outline_tool(docs):
     mcp, build = docs
     documents = build.return_value.documents.return_value
     documents.get.return_value.execute.return_value = FIXTURE
-    out = structured(call(mcp, "get_doc_outline", {"doc": DOC_ID}))
+    out = structured(call(mcp, "docs_outline", {"doc": DOC_ID}))
     documents.get.assert_called_once_with(documentId=DOC_ID, includeTabsContent=True)
     assert out["elements"][4]["text"] == "Hello [+new ]world"
-    found = structured(call(mcp, "get_doc_outline", {"doc": DOC_ID, "find": "again", "tab_id": "t.notes"}))
+    found = structured(call(mcp, "docs_outline", {"doc": DOC_ID, "find": "again", "tab_id": "t.notes"}))
     assert found["matches"] == [{"startIndex": 7, "endIndex": 12, "bold": False, "italic": False,
                                  "link": "https://example.com", "inSuggestion": False}]
 
@@ -224,7 +224,7 @@ def test_update_doc_write_control(docs, ids, control):
     documents.batchUpdate.return_value.execute.return_value = {
         "documentId": DOC_ID, "replies": [{}], "writeControl": {"requiredRevisionId": "rev-2"}}
     reqs = [{"insertText": {"location": {"index": 1}, "text": "Hi"}}]
-    out = structured(call(mcp, "update_doc", {"doc": DOC_ID, "requests": reqs, **ids}))
+    out = structured(call(mcp, "docs_batch_update", {"doc": DOC_ID, "requests": reqs, **ids}))
     body = documents.batchUpdate.call_args.kwargs["body"]
     assert body["requests"] == reqs
     assert body.get("writeControl") == control
@@ -234,7 +234,7 @@ def test_update_doc_write_control(docs, ids, control):
 def test_update_doc_rejects_both_revision_ids(docs):
     mcp, build = docs
     with pytest.raises(ToolError, match="not both"):
-        call(mcp, "update_doc", {"doc": DOC_ID, "requests": [{"insertText": {}}],
+        call(mcp, "docs_batch_update", {"doc": DOC_ID, "requests": [{"insertText": {}}],
                                  "required_revision_id": "a", "target_revision_id": "b"})
     build.return_value.documents.return_value.batchUpdate.assert_not_called()
 
@@ -242,7 +242,7 @@ def test_update_doc_rejects_both_revision_ids(docs):
 def test_update_doc_rejects_empty_requests(docs):
     mcp, _ = docs
     with pytest.raises(ToolError, match="non-empty"):
-        call(mcp, "update_doc", {"doc": DOC_ID, "requests": []})
+        call(mcp, "docs_batch_update", {"doc": DOC_ID, "requests": []})
 
 
 @pytest.mark.parametrize("tab_id,location", [(None, {}), ("t.notes", {"tabId": "t.notes"})])
@@ -252,7 +252,7 @@ def test_append_text_tab_id(docs, tab_id, location):
     args = {"doc": DOC_ID, "text": "\nmore"}
     if tab_id:
         args["tab_id"] = tab_id
-    call(mcp, "append_text", args)
+    call(mcp, "docs_append_text", args)
     body = documents.batchUpdate.call_args.kwargs["body"]
     assert body == {"requests": [{"insertText": {"text": "\nmore", "endOfSegmentLocation": location}}]}
 
@@ -266,7 +266,7 @@ def test_replace_text_tab_id(docs, tab_id):
     args = {"doc": DOC_ID, "find": "a", "replace": "b"}
     if tab_id:
         args["tab_id"] = tab_id
-    out = structured(call(mcp, "replace_text", args))
+    out = structured(call(mcp, "docs_replace_text", args))
     req = documents.batchUpdate.call_args.kwargs["body"]["requests"][0]["replaceAllText"]
     assert req["containsText"] == {"text": "a", "matchCase": True} and req["replaceText"] == "b"
     if tab_id:
@@ -277,9 +277,9 @@ def test_replace_text_tab_id(docs, tab_id):
 
 
 WRITE_CALLS = [
-    ("update_doc", {"doc": DOC_ID, "requests": [{"insertText": {"text": "x", "location": {"index": 1}}}]}),
-    ("append_text", {"doc": DOC_ID, "text": "x", "tab_id": "t.notes"}),
-    ("replace_text", {"doc": DOC_ID, "find": "a", "replace": "b", "tab_id": "t.notes"}),
+    ("docs_batch_update", {"doc": DOC_ID, "requests": [{"insertText": {"text": "x", "location": {"index": 1}}}]}),
+    ("docs_append_text", {"doc": DOC_ID, "text": "x", "tab_id": "t.notes"}),
+    ("docs_replace_text", {"doc": DOC_ID, "find": "a", "replace": "b", "tab_id": "t.notes"}),
 ]
 
 

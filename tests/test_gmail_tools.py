@@ -148,7 +148,7 @@ def setup_threads(g, counts):
 
 def test_search_threads_minimal_batches_one_round_trip(g):
     setup_threads(g, [7] * 20)
-    out = call(g.mcp, "search_threads", {"query": "from:alice", "page_size": 500})
+    out = call(g.mcp, "gmail_search", {"query": "from:alice", "page_size": 500})
     kwargs = g.threads.list.call_args.kwargs
     assert kwargs["q"] == "from:alice" and kwargs["maxResults"] == 50 and kwargs["includeSpamTrash"] is False
     assert len(g.batches) == 1 and len(g.batches[0]) == 20
@@ -165,15 +165,15 @@ def test_search_threads_minimal_batches_one_round_trip(g):
 
 def test_search_threads_summary_and_ids(g):
     setup_threads(g, [3, 1])
-    out = call(g.mcp, "search_threads", {"view": "summary", "include_trash": True})
+    out = call(g.mcp, "gmail_search", {"view": "summary", "include_trash": True})
     assert [len(t["messages"]) for t in out["threads"]] == [1, 1]
     assert out["threads"][0]["messages"][0]["id"] == "t0-m2"
     assert g.threads.list.call_args.kwargs["includeSpamTrash"] is True
     g.batches.clear()
-    out = call(g.mcp, "search_threads", {"view": "ids"})
+    out = call(g.mcp, "gmail_search", {"view": "ids"})
     assert out["threadIds"] == ["t0", "t1"] and g.batches == []
     with pytest.raises(ToolError, match="Unknown view"):
-        call(g.mcp, "search_threads", {"view": "everything"})
+        call(g.mcp, "gmail_search", {"view": "everything"})
 
 
 # ---- reading ------------------------------------------------------------------------
@@ -182,14 +182,14 @@ def test_get_thread_skips_drafts(g):
     m = original()
     draft = {**original(), "id": "d1", "labelIds": ["DRAFT"]}
     g.threads.get.return_value.execute.return_value = {"id": "t1", "messages": [m, draft]}
-    out = call(g.mcp, "get_thread", {"thread_id": "t1"})
+    out = call(g.mcp, "gmail_get_thread", {"thread_id": "t1"})
     assert g.threads.get.call_args.kwargs["format"] == "full"
     assert out["messageCount"] == 1 and out["messages"][0]["body"] == "original text"
 
 
 def test_get_message_metadata_uses_metadata_format(g):
     g.messages.get.return_value.execute.return_value = original()
-    out = call(g.mcp, "get_message", {"message_id": "m1", "message_format": "metadata"})
+    out = call(g.mcp, "gmail_get_message", {"message_id": "m1", "message_format": "metadata"})
     assert g.messages.get.call_args.kwargs["format"] == "metadata"
     assert out["from"] == "Alice <alice@x.com>" and "body" not in out
 
@@ -200,7 +200,7 @@ def test_list_labels_batches_counts(g):
     g.labels.get.side_effect = lambda **kw: Req({"id": kw["id"], "name": kw["id"], "type": "user",
                                                  "messagesTotal": 4, "messagesUnread": 1,
                                                  "color": {"backgroundColor": "#000000"}})
-    out = call(g.mcp, "list_labels", {})
+    out = call(g.mcp, "gmail_list_labels", {})
     assert len(g.batches) == 1 and g.batches[0] == ["INBOX", "Label_1"]
     assert out["labels"][1]["messagesTotal"] == 4 and out["labels"][1]["color"]
 
@@ -212,7 +212,7 @@ def setup_attachment(g, name, mime, data, aid="A1"):
 
 def test_read_attachment_save_to_folder(g, tmp_path):
     setup_attachment(g, "report.pdf", "application/pdf", b"%PDF bytes")
-    out = call(g.mcp, "read_attachment", {"message_id": "m1", "filename": "REPORT.pdf", "save_to": str(tmp_path)})
+    out = call(g.mcp, "gmail_read_attachment", {"message_id": "m1", "filename": "REPORT.pdf", "save_to": str(tmp_path)})
     assert out["path"] == str(tmp_path / "report.pdf") and out["bytes"] == 10
     assert (tmp_path / "report.pdf").read_bytes() == b"%PDF bytes"
     assert g.attachments.get.call_args.kwargs == {"userId": "me", "messageId": "m1", "id": "A1"}
@@ -221,22 +221,22 @@ def test_read_attachment_save_to_folder(g, tmp_path):
 def test_read_attachment_text_extraction(g, monkeypatch):
     setup_attachment(g, "report.pdf", "application/pdf", b"%PDF bytes")
     monkeypatch.setattr(dc, "pdf_text", lambda data: "--- Page 1 ---\nhello")
-    out = call(g.mcp, "read_attachment", {"message_id": "m1", "attachment_id": "A1"})
+    out = call(g.mcp, "gmail_read_attachment", {"message_id": "m1", "attachment_id": "A1"})
     assert out["text"] == "--- Page 1 ---\nhello" and out["truncated"] is False
 
 
 def test_read_attachment_plain_text_and_image(g):
     setup_attachment(g, "notes.txt", "text/plain", b"note body")
-    assert call(g.mcp, "read_attachment", {"message_id": "m1", "attachment_id": "A1"})["text"] == "note body"
+    assert call(g.mcp, "gmail_read_attachment", {"message_id": "m1", "attachment_id": "A1"})["text"] == "note body"
     setup_attachment(g, "pic.png", "image/png", b"\x89PNG")
-    assert isinstance(call(g.mcp, "read_attachment", {"message_id": "m1", "attachment_id": "1"}), Image)
+    assert isinstance(call(g.mcp, "gmail_read_attachment", {"message_id": "m1", "attachment_id": "1"}), Image)
 
 
 def test_read_attachment_unsupported_and_no_match(g):
     setup_attachment(g, "a.zip", "application/zip", b"PK")
     with pytest.raises(ToolError, match="save_to"):
-        call(g.mcp, "read_attachment", {"message_id": "m1", "attachment_id": "A1"})
-    out = call(g.mcp, "read_attachment", {"message_id": "m1", "filename": "nope.pdf"})
+        call(g.mcp, "gmail_read_attachment", {"message_id": "m1", "attachment_id": "A1"})
+    out = call(g.mcp, "gmail_read_attachment", {"message_id": "m1", "filename": "nope.pdf"})
     assert out["attachments"][0]["filename"] == "a.zip"
 
 
@@ -244,7 +244,7 @@ def test_read_attachment_refuses_over_25mb(g):
     g.messages.get.return_value.execute.return_value = original(
         attachments=[("A1", "huge.bin", "application/octet-stream", 26 * 1024 * 1024)])
     with pytest.raises(ToolError, match="25 MB"):
-        call(g.mcp, "read_attachment", {"message_id": "m1", "attachment_id": "A1"})
+        call(g.mcp, "gmail_read_attachment", {"message_id": "m1", "attachment_id": "A1"})
     g.attachments.get.assert_not_called()
 
 
@@ -254,7 +254,7 @@ def test_create_draft_builds_message(g, tmp_path):
     f = tmp_path / "a.txt"
     f.write_text("attached")
     g.drafts.create.return_value.execute.return_value = {"id": "d1", "message": {"id": "m9", "threadId": "t9"}}
-    out = call(g.mcp, "create_draft", {"to": ["bob@x.com"], "subject": "Hi", "body": "Hello",
+    out = call(g.mcp, "gmail_create_draft", {"to": ["bob@x.com"], "subject": "Hi", "body": "Hello",
                                        "attachments": [{"path": str(f)}]})
     assert out["draftId"] == "d1" and out["sent"] is False
     msg = decode_raw(sent_raw(g, "draft")["raw"])
@@ -265,19 +265,19 @@ def test_create_draft_builds_message(g, tmp_path):
 
 def test_create_draft_from_address_and_signature(g):
     g.drafts.create.return_value.execute.return_value = {"id": "d1", "message": {"id": "m9"}}
-    call(g.mcp, "create_draft", {"to": ["bob@x.com"], "body": "Hello", "from_address": "alias@llc.com"})
+    call(g.mcp, "gmail_create_draft", {"to": ["bob@x.com"], "body": "Hello", "from_address": "alias@llc.com"})
     assert decode_raw(sent_raw(g, "draft")["raw"])["From"] == "Alias <alias@llc.com>"
-    call(g.mcp, "create_draft", {"to": ["bob@x.com"], "body": "Hello", "include_signature": True})
+    call(g.mcp, "gmail_create_draft", {"to": ["bob@x.com"], "body": "Hello", "include_signature": True})
     assert "Gabe" in decode_raw(sent_raw(g, "draft")["raw"]).get_content()
     with pytest.raises(ToolError, match="alias@llc.com"):
-        call(g.mcp, "create_draft", {"to": ["bob@x.com"], "body": "x", "from_address": "other@x.com"})
+        call(g.mcp, "gmail_create_draft", {"to": ["bob@x.com"], "body": "x", "from_address": "other@x.com"})
 
 
 def test_update_draft_keeps_thread(g):
     g.drafts.get.return_value.execute.return_value = {"id": "d1", "message": {
         "id": "m9", "threadId": "t1", "payload": {"headers": headers(**{"In-Reply-To": "<orig@x.com>"})}}}
     g.drafts.update.return_value.execute.return_value = {"id": "d1", "message": {"id": "m10", "threadId": "t1"}}
-    call(g.mcp, "update_draft", {"draft_id": "d1", "to": ["bob@x.com"], "body": "new"})
+    call(g.mcp, "gmail_update_draft", {"draft_id": "d1", "to": ["bob@x.com"], "body": "new"})
     body = g.drafts.update.call_args.kwargs["body"]
     assert body["id"] == "d1" and body["message"]["threadId"] == "t1"
     assert decode_raw(body["message"]["raw"])["In-Reply-To"] == "<orig@x.com>"
@@ -285,16 +285,16 @@ def test_update_draft_keeps_thread(g):
 
 def test_send_message_and_draft_id_rules(g):
     g.messages.send.return_value.execute.return_value = {"id": "s1", "threadId": "t5", "labelIds": ["SENT"]}
-    out = call(g.mcp, "send_message", {"to": ["bob@x.com"], "subject": "Hi", "body": "Hello"})
+    out = call(g.mcp, "gmail_send", {"to": ["bob@x.com"], "subject": "Hi", "body": "Hello"})
     assert out == {"id": "s1", "threadId": "t5", "labelIds": ["SENT"], "sent": True,
                    "viewUrl": f"https://mail.google.com/mail/u/{ME}/#all/t5"}
     g.drafts.send.return_value.execute.return_value = {"id": "s2", "threadId": "t6"}
-    call(g.mcp, "send_message", {"draft_id": "d1"})
+    call(g.mcp, "gmail_send", {"draft_id": "d1"})
     assert g.drafts.send.call_args.kwargs["body"] == {"id": "d1"}
     with pytest.raises(ToolError, match="not both"):
-        call(g.mcp, "send_message", {"draft_id": "d1", "body": "x"})
+        call(g.mcp, "gmail_send", {"draft_id": "d1", "body": "x"})
     with pytest.raises(ToolError, match="recipient"):
-        call(g.mcp, "send_message", {"body": "x"})
+        call(g.mcp, "gmail_send", {"body": "x"})
 
 
 # ---- reply and forward --------------------------------------------------------------
@@ -302,7 +302,7 @@ def test_send_message_and_draft_id_rules(g):
 def test_reply_all_headers_and_quote(g):
     g.messages.get.return_value.execute.return_value = original()
     g.messages.send.return_value.execute.return_value = {"id": "r1", "threadId": "t1"}
-    call(g.mcp, "reply", {"message_id": "m1", "body": "Sounds good", "reply_all": True})
+    call(g.mcp, "gmail_reply", {"message_id": "m1", "body": "Sounds good", "reply_all": True})
     body = sent_raw(g)
     assert body["threadId"] == "t1"
     msg = decode_raw(body["raw"])
@@ -320,7 +320,7 @@ def test_reply_html_quote_and_from_alias(g):
     g.messages.get.return_value.execute.return_value = original(
         To="alias@llc.com", Subject="RE: Plans", html=b"<p>orig html</p>")
     g.messages.send.return_value.execute.return_value = {"id": "r1", "threadId": "t1"}
-    call(g.mcp, "reply", {"message_id": "m1", "html_body": "<p>Yes</p>"})
+    call(g.mcp, "gmail_reply", {"message_id": "m1", "html_body": "<p>Yes</p>"})
     msg = decode_raw(sent_raw(g)["raw"])
     assert msg["Subject"] == "RE: Plans" and msg["To"] == "Alice <alice@x.com>"
     assert msg["From"] == "Alias <alias@llc.com>"
@@ -333,7 +333,7 @@ def test_forward_header_block_and_reattach(g):
         attachments=[("A1", "a.pdf", "application/pdf", 4)])
     g.attachments.get.return_value.execute.return_value = {"data": b64url(b"%PDF")}
     g.messages.send.return_value.execute.return_value = {"id": "f1", "threadId": "t7"}
-    call(g.mcp, "forward", {"message_id": "m1", "to": ["dan@x.com"], "forward_text": "FYI"})
+    call(g.mcp, "gmail_forward", {"message_id": "m1", "to": ["dan@x.com"], "forward_text": "FYI"})
     body = sent_raw(g)
     assert "threadId" not in body
     msg = decode_raw(body["raw"])
@@ -351,7 +351,7 @@ def test_forward_enforces_25mb_before_fetching(g):
     g.messages.get.return_value.execute.return_value = original(
         attachments=[("A1", "big.bin", "application/octet-stream", 26 * 1024 * 1024)])
     with pytest.raises(ToolError, match="25 MB"):
-        call(g.mcp, "forward", {"message_id": "m1", "to": ["dan@x.com"]})
+        call(g.mcp, "gmail_forward", {"message_id": "m1", "to": ["dan@x.com"]})
     g.attachments.get.assert_not_called()
 
 
@@ -361,26 +361,26 @@ def test_update_labels_maps_names_to_ids(g):
     g.labels.list.return_value.execute.return_value = {"labels": [
         {"id": "INBOX", "name": "INBOX", "type": "system"}, {"id": "Label_7", "name": "Client Work", "type": "user"}]}
     g.messages.modify.return_value.execute.return_value = {"id": "m1", "threadId": "t1", "labelIds": ["Label_7"]}
-    out = call(g.mcp, "update_labels", {"message_id": "m1", "add_label_ids": ["client work", "starred"],
+    out = call(g.mcp, "gmail_update_labels", {"message_id": "m1", "add_label_ids": ["client work", "starred"],
                                         "remove_label_ids": ["inbox", "CATEGORY_promotions"]})
     assert g.messages.modify.call_args.kwargs["body"] == {"addLabelIds": ["Label_7", "STARRED"],
                                                          "removeLabelIds": ["INBOX", "CATEGORY_PROMOTIONS"]}
     assert out["labelIds"] == ["Label_7"]
     with pytest.raises(ToolError, match="No label"):
-        call(g.mcp, "update_labels", {"message_id": "m1", "add_label_ids": ["Nope"]})
+        call(g.mcp, "gmail_update_labels", {"message_id": "m1", "add_label_ids": ["Nope"]})
 
 
 def test_system_labels_skip_listing(g):
     g.threads.modify.return_value.execute.return_value = {"id": "t1", "messages": [{"labelIds": ["INBOX"]}]}
-    call(g.mcp, "update_labels", {"thread_id": "t1", "remove_label_ids": ["UNREAD"]})
+    call(g.mcp, "gmail_update_labels", {"thread_id": "t1", "remove_label_ids": ["UNREAD"]})
     g.labels.list.assert_not_called()
 
 
 @pytest.mark.parametrize("tool,args", [
-    ("update_labels", {"add_label_ids": ["STARRED"]}),
-    ("update_labels", {"add_label_ids": ["STARRED"], "message_id": "m1", "thread_id": "t1"}),
-    ("trash", {}), ("trash", {"message_id": "m1", "thread_id": "t1"}),
-    ("mark_spam", {}),
+    ("gmail_update_labels", {"add_label_ids": ["STARRED"]}),
+    ("gmail_update_labels", {"add_label_ids": ["STARRED"], "message_id": "m1", "thread_id": "t1"}),
+    ("gmail_trash", {}), ("gmail_trash", {"message_id": "m1", "thread_id": "t1"}),
+    ("gmail_mark_spam", {}),
 ])
 def test_exactly_one_of_message_or_thread(g, tool, args):
     with pytest.raises(ToolError, match="exactly one"):
@@ -389,12 +389,12 @@ def test_exactly_one_of_message_or_thread(g, tool, args):
 
 def test_trash_restore_and_spam(g):
     g.threads.untrash.return_value.execute.return_value = {"id": "t1", "messages": []}
-    out = call(g.mcp, "trash", {"thread_id": "t1", "restore": True})
+    out = call(g.mcp, "gmail_trash", {"thread_id": "t1", "restore": True})
     assert out["trashed"] is False and g.threads.untrash.called and not g.threads.trash.called
     g.messages.modify.return_value.execute.return_value = {"id": "m1", "threadId": "t1"}
-    call(g.mcp, "mark_spam", {"message_id": "m1"})
+    call(g.mcp, "gmail_mark_spam", {"message_id": "m1"})
     assert g.messages.modify.call_args.kwargs["body"] == {"addLabelIds": ["SPAM"], "removeLabelIds": ["INBOX"]}
-    call(g.mcp, "mark_spam", {"message_id": "m1", "not_spam": True})
+    call(g.mcp, "gmail_mark_spam", {"message_id": "m1", "not_spam": True})
     assert g.messages.modify.call_args.kwargs["body"] == {"addLabelIds": ["INBOX"], "removeLabelIds": ["SPAM"]}
 
 
@@ -403,19 +403,19 @@ def test_label_crud(g):
         {"id": "INBOX", "name": "INBOX", "type": "system"},
         {"id": "Label_7", "name": "Work", "type": "user", "color": {"backgroundColor": "#000000", "textColor": "#ffffff"}}]}
     g.labels.create.return_value.execute.return_value = {"id": "Label_8", "name": "New", "type": "user"}
-    call(g.mcp, "create_label", {"name": "New", "show_in_label_list": False})
+    call(g.mcp, "gmail_create_label", {"name": "New", "show_in_label_list": False})
     assert g.labels.create.call_args.kwargs["body"] == {"name": "New", "labelListVisibility": "labelHide",
                                                         "messageListVisibility": "show"}
     with pytest.raises(ToolError, match="both"):
-        call(g.mcp, "create_label", {"name": "New", "text_color": "#000000"})
+        call(g.mcp, "gmail_create_label", {"name": "New", "text_color": "#000000"})
     g.labels.patch.return_value.execute.return_value = {"id": "Label_7", "name": "Job"}
-    call(g.mcp, "update_label", {"label": "work", "new_name": "Job", "background_color": "#fb4c2f"})
+    call(g.mcp, "gmail_update_label", {"label": "work", "new_name": "Job", "background_color": "#fb4c2f"})
     assert g.labels.patch.call_args.kwargs["body"] == {
         "name": "Job", "color": {"backgroundColor": "#fb4c2f", "textColor": "#ffffff"}}
-    call(g.mcp, "delete_label", {"label": "Work"})
+    call(g.mcp, "gmail_delete_label", {"label": "Work"})
     assert g.labels.delete.call_args.kwargs == {"userId": "me", "id": "Label_7"}
     with pytest.raises(ToolError, match="system label"):
-        call(g.mcp, "delete_label", {"label": "inbox"})
+        call(g.mcp, "gmail_delete_label", {"label": "inbox"})
 
 
 # ---- send rules --------------------------------------------------------------------
@@ -433,13 +433,13 @@ def nosend(store):
 
 def test_send_message_refuses_no_send_without_build(nosend):
     with pytest.raises(ToolError, match="no-send"):
-        call(nosend.mcp, "send_message", {"to": ["bob@x.com"], "body": "x", "account": "ns"})
+        call(nosend.mcp, "gmail_send", {"to": ["bob@x.com"], "body": "x", "account": "ns"})
     assert nosend.built == []
 
 
 @pytest.mark.parametrize("tool,args", [
-    ("reply", {"message_id": "m1", "body": "x"}),
-    ("forward", {"message_id": "m1", "to": ["dan@x.com"]}),
+    ("gmail_reply", {"message_id": "m1", "body": "x"}),
+    ("gmail_forward", {"message_id": "m1", "to": ["dan@x.com"]}),
 ])
 def test_reply_and_forward_respect_no_send(nosend, tool, args):
     with pytest.raises(ToolError, match="no-send"):
@@ -450,24 +450,24 @@ def test_reply_and_forward_respect_no_send(nosend, tool, args):
     out = call(nosend.mcp, tool, {**args, "account": "ns", "as_draft": True})
     assert out["draftId"] == "d1" and out["sent"] is False and "not sent" in out["note"]
     nosend.messages.send.assert_not_called()
-    if tool == "reply":
+    if tool == "gmail_reply":
         assert nosend.drafts.create.call_args.kwargs["body"]["message"]["threadId"] == "t1"
 
 
 WRITE_CALLS = [
-    ("create_draft", {"to": ["a@x.com"], "body": "x"}),
-    ("update_draft", {"draft_id": "d1", "body": "x"}),
-    ("delete_draft", {"draft_id": "d1"}),
-    ("send_message", {"to": ["a@x.com"], "body": "x"}),
-    ("reply", {"message_id": "m1", "body": "x", "as_draft": True}),
-    ("reply", {"message_id": "m1", "body": "x"}),
-    ("forward", {"message_id": "m1", "to": ["a@x.com"], "as_draft": True}),
-    ("update_labels", {"message_id": "m1", "add_label_ids": ["STARRED"]}),
-    ("trash", {"message_id": "m1"}),
-    ("mark_spam", {"message_id": "m1"}),
-    ("create_label", {"name": "x"}),
-    ("update_label", {"label": "x", "new_name": "y"}),
-    ("delete_label", {"label": "x"}),
+    ("gmail_create_draft", {"to": ["a@x.com"], "body": "x"}),
+    ("gmail_update_draft", {"draft_id": "d1", "body": "x"}),
+    ("gmail_delete_draft", {"draft_id": "d1"}),
+    ("gmail_send", {"to": ["a@x.com"], "body": "x"}),
+    ("gmail_reply", {"message_id": "m1", "body": "x", "as_draft": True}),
+    ("gmail_reply", {"message_id": "m1", "body": "x"}),
+    ("gmail_forward", {"message_id": "m1", "to": ["a@x.com"], "as_draft": True}),
+    ("gmail_update_labels", {"message_id": "m1", "add_label_ids": ["STARRED"]}),
+    ("gmail_trash", {"message_id": "m1"}),
+    ("gmail_mark_spam", {"message_id": "m1"}),
+    ("gmail_create_label", {"name": "x"}),
+    ("gmail_update_label", {"label": "x", "new_name": "y"}),
+    ("gmail_delete_label", {"label": "x"}),
 ]
 
 
@@ -480,22 +480,22 @@ def test_read_only_refuses_every_write(nosend, tool, args):
 
 def test_write_and_send_registration(g):
     ctx_tools = {t.name for t in g.mcp._tool_manager.list_tools()}
-    gmail_tools = {"search_threads", "get_thread", "get_message", "list_drafts", "get_draft", "list_labels",
-                   "read_attachment", "create_draft", "update_draft", "delete_draft", "send_message", "reply",
-                   "forward", "update_labels", "trash", "mark_spam", "create_label", "update_label",
-                   "delete_label"}
+    gmail_tools = {"gmail_search", "gmail_get_thread", "gmail_get_message", "gmail_list_drafts", "gmail_get_draft", "gmail_list_labels",
+                   "gmail_read_attachment", "gmail_create_draft", "gmail_update_draft", "gmail_delete_draft", "gmail_send", "gmail_reply",
+                   "gmail_forward", "gmail_update_labels", "gmail_trash", "gmail_mark_spam", "gmail_create_label", "gmail_update_label",
+                   "gmail_delete_label"}
     assert gmail_tools <= ctx_tools
-    assert {w for w, _ in WRITE_CALLS} == gmail_tools - {"search_threads", "get_thread", "get_message",
-                                                         "list_drafts", "get_draft", "list_labels",
-                                                         "read_attachment"}
+    assert {w for w, _ in WRITE_CALLS} == gmail_tools - {"gmail_search", "gmail_get_thread", "gmail_get_message",
+                                                         "gmail_list_drafts", "gmail_get_draft", "gmail_list_labels",
+                                                         "gmail_read_attachment"}
 
 
 def test_list_and_get_drafts(g):
     g.drafts.list.return_value.execute.return_value = {"drafts": [{"id": "d1"}, {"id": "d2"}]}
     g.drafts.get.side_effect = lambda **kw: Req({"id": kw["id"], "message": {**original(), "id": "m-" + kw["id"]}})
-    out = call(g.mcp, "list_drafts", {"query": "to:bob"})
+    out = call(g.mcp, "gmail_list_drafts", {"query": "to:bob"})
     assert len(g.batches) == 1 and g.drafts.list.call_args.kwargs["q"] == "to:bob"
     assert [d["draftId"] for d in out["drafts"]] == ["d1", "d2"]
     assert out["drafts"][0]["subject"] == "Plans" and "body" not in out["drafts"][0]
-    one = call(g.mcp, "get_draft", {"draft_id": "d1"})
+    one = call(g.mcp, "gmail_get_draft", {"draft_id": "d1"})
     assert one["draftId"] == "d1" and one["body"] == "original text" and "htmlBody" in one

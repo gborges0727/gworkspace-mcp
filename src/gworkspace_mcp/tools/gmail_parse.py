@@ -142,7 +142,7 @@ def render_message(msg: dict, email: str | None, message_format: str = "plain_te
 
 
 def summary_message(msg: dict) -> dict:
-    """The per-message fields search_threads shows."""
+    """The per-message fields gmail_search shows."""
     h = headers_of(msg.get("payload") or {})
     out = {"id": msg.get("id")}
     for key in ("from", "to", "cc", "date", "subject"):

@@ -42,7 +42,7 @@ def register(mcp, ctx):
         return _update_summary(resp)
 
     @ctx.tool(mcp)
-    def get_spreadsheet(spreadsheet: str, fields: list[str] | None = None,
+    def sheets_get(spreadsheet: str, fields: list[str] | None = None,
                         ranges: list[str] | None = None, include_grid_data: bool = False,
                         account: str | None = None) -> dict:
         """Read a spreadsheet's metadata: title, locale, time zone, URL and every tab's properties.
@@ -60,9 +60,9 @@ def register(mcp, ctx):
         Never set `include_grid_data` without tight `ranges` (A1, like
         "'P&L Model'!A1:F20"), because grid data returns every cell's value and
         formatting and gets very large. This tool refuses grid data with no
-        ranges. Use get_values to read plain cell values.
+        ranges. Use sheets_get_values to read plain cell values.
 
-        `account` is a label or email from list_accounts.
+        `account` is a label or email from accounts_list.
         """
         if include_grid_data and not ranges:
             raise ValueError("include_grid_data needs tight ranges, like ['Sheet1!A1:F20']")
@@ -77,9 +77,9 @@ def register(mcp, ctx):
         return sheets(account).get(**kwargs).execute()
 
     @ctx.tool(mcp)
-    def get_values(spreadsheet: str, ranges: list[str], value_render: str = "FORMATTED_VALUE",
+    def sheets_get_values(spreadsheet: str, ranges: list[str], value_render: str = "FORMATTED_VALUE",
                    major_dimension: str = "ROWS", account: str | None = None) -> list[dict]:
-        """Read cell values from one or more ranges in a single call.
+        """Read Google Sheets cell values from one or more ranges in a single call.
 
         `spreadsheet` is a spreadsheet ID or URL. Write each range in A1 notation
         with the tab name, and quote the tab name when it has spaces or symbols:
@@ -96,7 +96,7 @@ def register(mcp, ctx):
         `values` is [] for an empty range. Trailing empty cells and rows are left
         out, so rows can be shorter than the range.
 
-        `account` is a label or email from list_accounts.
+        `account` is a label or email from accounts_list.
         """
         if not ranges:
             raise ValueError("ranges must list at least one A1 range")
@@ -110,9 +110,9 @@ def register(mcp, ctx):
                 for vr in resp.get("valueRanges", [])]
 
     @ctx.tool(mcp, writes=True)
-    def update_values(spreadsheet: str, range: str, values: list[list],
+    def sheets_update_values(spreadsheet: str, range: str, values: list[list],
                       value_input_option: str = "USER_ENTERED", account: str | None = None) -> dict:
-        """Write a block of cell values, row by row, starting at the range's top-left cell.
+        """Write a block of Google Sheets cell values, row by row, starting at the range's top-left cell.
 
         `spreadsheet` is a spreadsheet ID or URL. `range` is A1 with the tab name,
         like "'P&L Model'!B4:D10" or just its top-left cell "'P&L Model'!B4".
@@ -124,17 +124,17 @@ def register(mcp, ctx):
         as given, so "=A1+B1" stays text.
 
         A null (None) cell value leaves that cell unchanged. An empty string ""
-        clears the cell. Use clear_values to empty whole ranges.
+        clears the cell. Use sheets_clear_values to empty whole ranges.
 
         Returns updatedRange, updatedRows, updatedColumns and updatedCells.
-        `account` is a label or email from list_accounts and must not be read-only.
+        `account` is a label or email from accounts_list and must not be read-only.
         """
         return write_values(spreadsheet, range, _rows("values", values), value_input_option, account)
 
     @ctx.tool(mcp, writes=True)
-    def update_formulas(spreadsheet: str, range: str, formulas: list[list],
+    def sheets_update_formulas(spreadsheet: str, range: str, formulas: list[list],
                         account: str | None = None) -> dict:
-        """Write a table of formulas, row by row, starting at the range's top-left cell.
+        """Write a table of Google Sheets formulas, row by row, starting at the range's top-left cell.
 
         `spreadsheet` is a spreadsheet ID or URL. `range` is A1 with the tab name;
         its top-left cell is enough, like "'P&L Model'!E4". `formulas` is a list
@@ -144,25 +144,25 @@ def register(mcp, ctx):
         unchanged. Relative references do not shift between cells, so write
         each row's references explicitly.
 
-        This is update_values with USER_ENTERED. Returns updatedRange and counts.
-        `account` is a label or email from list_accounts and must not be read-only.
+        This is sheets_update_values with USER_ENTERED. Returns updatedRange and counts.
+        `account` is a label or email from accounts_list and must not be read-only.
         """
         return write_values(spreadsheet, range, _rows("formulas", formulas), "USER_ENTERED", account)
 
     @ctx.tool(mcp, writes=True)
-    def batch_update_values(spreadsheet: str, data: list[dict],
+    def sheets_batch_update_values(spreadsheet: str, data: list[dict],
                             value_input_option: str = "USER_ENTERED",
                             account: str | None = None) -> dict:
-        """Write several ranges in one call.
+        """Write Google Sheets cell values to several ranges in one call.
 
         `spreadsheet` is a spreadsheet ID or URL. `data` is a list of
         {"range": "<A1 with tab name>", "values": [[...], ...]}. Each block is
         written from its range's top-left cell. `value_input_option` is
         USER_ENTERED (parse like typing in Sheets) or RAW (store exactly), as in
-        update_values. A null cell leaves that cell unchanged.
+        sheets_update_values. A null cell leaves that cell unchanged.
 
         Returns totalUpdatedCells and the updatedRange of each block.
-        `account` is a label or email from list_accounts and must not be read-only.
+        `account` is a label or email from accounts_list and must not be read-only.
         """
         if not data:
             raise ValueError("data must list at least one {range, values} block")
@@ -181,10 +181,10 @@ def register(mcp, ctx):
                 "updatedRanges": [r.get("updatedRange") for r in resp.get("responses", [])]}
 
     @ctx.tool(mcp, writes=True)
-    def append_values(spreadsheet: str, range: str, values: list[list],
+    def sheets_append_values(spreadsheet: str, range: str, values: list[list],
                       value_input_option: str = "USER_ENTERED", insert_rows: bool = True,
                       account: str | None = None) -> dict:
-        """Append rows after the last row of the table found in `range`.
+        """Append rows to a Google Sheets table, after the last row of the table found in `range`.
 
         `spreadsheet` is a spreadsheet ID or URL. `range` names the table, like
         "Log!A:D" or "Log!A1". Sheets finds the table there and writes `values`
@@ -193,10 +193,10 @@ def register(mcp, ctx):
         With `insert_rows` true (INSERT_ROWS), Sheets inserts new rows for the
         data, so content below the table moves down. With false (OVERWRITE),
         Sheets writes into the existing rows below the table and replaces what
-        is there. `value_input_option` is USER_ENTERED or RAW, as in update_values.
+        is there. `value_input_option` is USER_ENTERED or RAW, as in sheets_update_values.
 
         Returns updatedRange (where the rows went), tableRange, and counts.
-        `account` is a label or email from list_accounts and must not be read-only.
+        `account` is a label or email from accounts_list and must not be read-only.
         """
         resp = sheets(account).values().append(
             spreadsheetId=resolve_file_id(spreadsheet), range=range,
@@ -207,12 +207,12 @@ def register(mcp, ctx):
         return {**_update_summary(resp.get("updates", {})), "tableRange": resp.get("tableRange")}
 
     @ctx.tool(mcp, writes=True)
-    def clear_values(spreadsheet: str, ranges: list[str], account: str | None = None) -> dict:
-        """Clear the values in one or more ranges. Formatting and validation stay.
+    def sheets_clear_values(spreadsheet: str, ranges: list[str], account: str | None = None) -> dict:
+        """Clear the cell values in one or more Google Sheets ranges. Formatting and validation stay.
 
         `spreadsheet` is a spreadsheet ID or URL. `ranges` are A1 ranges with tab
         names, like ["'P&L Model'!B4:D10", "Log!A2:D"]. Returns clearedRanges.
-        `account` is a label or email from list_accounts and must not be read-only.
+        `account` is a label or email from accounts_list and must not be read-only.
         """
         if not ranges:
             raise ValueError("ranges must list at least one A1 range")
@@ -222,7 +222,7 @@ def register(mcp, ctx):
         return {"clearedRanges": resp.get("clearedRanges", [])}
 
     @ctx.tool(mcp, writes=True)
-    def update_spreadsheet(spreadsheet: str, requests: list[dict],
+    def sheets_batch_update(spreadsheet: str, requests: list[dict],
                            include_spreadsheet_in_response: bool = False,
                            account: str | None = None) -> dict:
         """Run raw Sheets batchUpdate requests for structure and formatting.
@@ -239,11 +239,11 @@ def register(mcp, ctx):
         - addChart, addNamedRange, sortRange, setBasicFilter, addProtectedRange
         - findReplace
 
-        A GridRange uses the tab's numeric sheetId (from get_spreadsheet at
+        A GridRange uses the tab's numeric sheetId (from sheets_get at
         sheets.properties.sheetId, not the tab's position) and 0-based indexes
         whose end index is exclusive. B4:D10 on tab 1001 is {"sheetId": 1001,
         "startRowIndex": 3, "endRowIndex": 10, "startColumnIndex": 1,
-        "endColumnIndex": 4}. The a1_to_grid_range tool does this arithmetic.
+        "endColumnIndex": 4}. The sheets_a1_to_grid_range tool does this arithmetic.
 
         A `fields` mask lists comma-separated full paths with no parentheses,
         like "userEnteredFormat.textFormat.bold,userEnteredFormat.backgroundColor".
@@ -257,7 +257,7 @@ def register(mcp, ctx):
 
         Returns replies, one per request (addSheet replies carry the new sheetId).
         Set `include_spreadsheet_in_response` to also get the updated spreadsheet.
-        `account` is a label or email from list_accounts and must not be read-only.
+        `account` is a label or email from accounts_list and must not be read-only.
         """
         if not requests:
             raise ValueError("requests must list at least one Sheets API request")
@@ -272,21 +272,21 @@ def register(mcp, ctx):
         return out
 
     @ctx.tool(mcp, writes=True)
-    def insert_dimension(spreadsheet: str, sheet_id: int, dimension: str, start_index: int,
+    def sheets_insert_dimension(spreadsheet: str, sheet_id: int, dimension: str, start_index: int,
                          end_index: int, inherit_from_before: bool = False,
                          account: str | None = None) -> dict:
-        """Insert empty rows or columns into one tab.
+        """Insert empty rows or columns into one tab of a Google Sheets spreadsheet.
 
         `spreadsheet` is a spreadsheet ID or URL. `sheet_id` is the tab's numeric
-        sheetId from get_spreadsheet (sheets.properties.sheetId), not its
+        sheetId from sheets_get (sheets.properties.sheetId), not its
         position. `dimension` is ROWS or COLUMNS. `start_index` and `end_index`
         are 0-based and the end is exclusive, so inserting two rows above row 5
         is start_index=4, end_index=6. `inherit_from_before` copies formatting
         from the row or column before the insert instead of the one after.
 
         Existing formulas and data below or to the right shift automatically.
-        Re-read the range with get_values before writing below the insert.
-        `account` is a label or email from list_accounts and must not be read-only.
+        Re-read the range with sheets_get_values before writing below the insert.
+        `account` is a label or email from accounts_list and must not be read-only.
         """
         _choice("dimension", dimension, DIMENSIONS)
         if start_index < 0 or start_index >= end_index:
@@ -303,7 +303,7 @@ def register(mcp, ctx):
                 "sheetId": sheet_id, "startIndex": start_index, "endIndex": end_index}
 
     @ctx.tool(mcp, writes=True)
-    def create_spreadsheet(title: str, sheet_titles: list[str] | None = None,
+    def sheets_create(title: str, sheet_titles: list[str] | None = None,
                            parent_id: str | None = None, account: str | None = None) -> dict:
         """Create a new spreadsheet, optionally with named tabs, in a Drive folder.
 
@@ -312,7 +312,7 @@ def register(mcp, ctx):
         the new spreadsheet into. Without it, the file goes in My Drive.
 
         Returns spreadsheetId, spreadsheetUrl and sheets, a list of {title, sheetId}.
-        `account` is a label or email from list_accounts and must not be read-only.
+        `account` is a label or email from accounts_list and must not be read-only.
         """
         body = {"properties": {"title": title}}
         if sheet_titles:
@@ -336,8 +336,8 @@ def register(mcp, ctx):
         return out
 
     @ctx.tool(mcp)
-    def a1_to_grid_range(spreadsheet: str, a1: str, account: str | None = None) -> dict:
-        """Convert an A1 range to the GridRange that update_spreadsheet requests need.
+    def sheets_a1_to_grid_range(spreadsheet: str, a1: str, account: str | None = None) -> dict:
+        """Convert a Google Sheets A1 range to the GridRange that sheets_batch_update requests need.
 
         `spreadsheet` is a spreadsheet ID or URL. `a1` is like "'P&L Model'!B4:D10",
         "Data!A:C", "Data!3:5" or "B4". The tool looks up the tab's numeric
@@ -346,7 +346,7 @@ def register(mcp, ctx):
 
         Returns {tab, sheetId, gridRange}, where gridRange has 0-based indexes
         with exclusive ends, ready to paste into a request's "range".
-        `account` is a label or email from list_accounts.
+        `account` is a label or email from accounts_list.
         """
         meta = sheets(account).get(
             spreadsheetId=resolve_file_id(spreadsheet),

@@ -3,7 +3,7 @@
 
 def register(mcp, ctx):
     @ctx.tool(mcp)
-    def list_accounts() -> list[dict]:
+    def accounts_list() -> list[dict]:
         """List the Google accounts this server can use: label, email, read_only, services, no_send, and default.
 
         `services` lists the Google services the account is set up for (drive, docs, sheets,
