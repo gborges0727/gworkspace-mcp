@@ -43,7 +43,8 @@ only your own module.
    your own message from an ``HttpError``.
 6. Write a docstring for every tool. Claude reads it to choose the tool.
    Return plain strings, dicts or lists, and include ``webViewLink`` where a
-   file is involved. Pass ``supportsAllDrives=True`` (and
+   file is involved. Annotate the return type (``-> dict`` or ``-> list[dict]``)
+   so the client gets the result as structured content as well as JSON text. Pass ``supportsAllDrives=True`` (and
    ``includeItemsFromAllDrives=True`` on lists) on Drive calls.
 7. Write tool bodies as plain ``def`` functions and make blocking Google calls
    in them. MCPServer (mcp 2.x) runs each sync tool call on a worker thread, so
@@ -109,6 +110,7 @@ import threading
 from collections.abc import Callable
 from functools import wraps
 from pathlib import Path
+from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 import google_auth_httplib2
@@ -278,7 +280,9 @@ def http_error_message(err: HttpError) -> str:
     except (ValueError, AttributeError, TypeError):
         pass
     detail = (detail or getattr(err, "reason", "") or "request failed").strip().rstrip(".")
-    hint = {401: " The token may be revoked.", 403: " The account may lack access to this file.",
+    hint = {401: " The token may be revoked.",
+            403: " The account may lack access to this file, or the file may be locked "
+                 "(unlock it with drive_update(locked=false)).",
             404: " Check the ID and which account owns the file."}.get(int(status) if str(status).isdigit() else 0, "")
     return f"Google API error {status}: {detail}.{hint}"
 
@@ -477,6 +481,11 @@ class Context:
                 except OSError as e:
                     raise ToolError(str(e)) from None
 
+            if sig.return_annotation is dict:
+                # MCPServer publishes no output schema for a bare `dict` return, so the
+                # result would arrive only as JSON text. dict[str, Any] makes it also
+                # return the dict as structured content.
+                wrapper.__signature__ = sig.replace(return_annotation=dict[str, Any])
             name = tool_kwargs.get("name") or fn.__name__
             if writes:
                 self.write_tools.add(name)

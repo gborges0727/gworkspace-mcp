@@ -28,6 +28,36 @@ def test_http_error_message_uses_google_message():
     assert "which account" in msg
 
 
+def test_http_error_message_403_names_access_and_lock():
+    msg = http_error_message(http_error(403, b'{"error": {"message": "Forbidden"}}'))
+    assert msg.startswith("Google API error 403: Forbidden.")
+    assert "may lack access" in msg and "locked" in msg and "drive_update(locked=false)" in msg
+
+
+def test_tool_with_dict_return_gives_structured_content(store):
+    import anyio
+
+    mcp = MCPServer("t")
+    ctx = Context(store)
+
+    @ctx.tool(mcp)
+    def thing_get(account: str | None = None) -> dict:
+        return {"a": 1}
+
+    @ctx.tool(mcp)
+    def thing_text(account: str | None = None):
+        return "plain"
+
+    tools = {t.name: t for t in anyio.run(mcp.list_tools)}
+    assert tools["thing_get"].output_schema["type"] == "object"
+    assert tools["thing_text"].output_schema is None
+    result = anyio.run(mcp.call_tool, "thing_get", {})
+    assert result.structured_content == {"a": 1}
+    assert '"a": 1' in result.content[0].text
+    plain = anyio.run(mcp.call_tool, "thing_text", {})
+    assert plain.structured_content is None and plain.content[0].text == "plain"
+
+
 def test_http_error_message_without_json_body():
     msg = http_error_message(http_error(500, b"<html>oops</html>"))
     assert msg.startswith("Google API error 500:")

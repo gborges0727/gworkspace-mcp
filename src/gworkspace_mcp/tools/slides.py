@@ -1,8 +1,10 @@
 """Google Slides tools: read, outline, thumbnail, batch update, replace text, create."""
 
+import json
 import urllib.request
 
 from mcp.server.mcpserver import Image
+from mcp.types import TextContent
 
 from ..context import resolve_file_id
 from .slides_outline import outline
@@ -77,12 +79,13 @@ def register(mcp, ctx):
     @ctx.tool(mcp)
     def slides_page_thumbnail(presentation: str, page_id: str, size: str = "LARGE",
                                   save_to: str | None = None, overwrite: bool = False,
-                                  account: str | None = None) -> Image:
+                                  account: str | None = None) -> Image | list[TextContent | Image]:
         """Render one Google Slides slide as a PNG image you can look at.
 
         `size` is LARGE (1600px wide), MEDIUM (800px) or SMALL (200px). With
         `save_to` (a local file path, or an existing folder to write <page_id>.png
-        into; ~ is expanded) the PNG is also written to disk. The folder must exist. An
+        into; ~ is expanded) the PNG is also written to disk, and a text block with the
+        saved path and byte size comes before the image. The folder must exist. An
         existing file is kept and the call fails unless `overwrite` is true. Hidden
         files and folders in the home folder (~/.ssh, ~/.config and the like) and this
         server's config folder are refused, and when the user set
@@ -99,9 +102,12 @@ def register(mcp, ctx):
             thumbnailProperties_thumbnailSize=size, thumbnailProperties_mimeType="PNG",
         ).execute()
         data = _download(thumb["contentUrl"])
-        if path:
-            ctx.write_local_file(path, data, overwrite)
-        return Image(data=data, format="png")
+        image = Image(data=data, format="png")
+        if not path:
+            return image
+        size = ctx.write_local_file(path, data, overwrite)
+        saved = json.dumps({"path": str(path), "bytes": size})
+        return [TextContent(type="text", text=saved), image]
 
     @ctx.tool(mcp, writes=True)
     def slides_batch_update(presentation: str, requests: list[dict], required_revision_id: str | None = None,

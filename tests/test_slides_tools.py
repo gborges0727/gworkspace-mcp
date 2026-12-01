@@ -5,7 +5,7 @@ from unittest import mock
 import anyio
 import pytest
 from mcp.server.mcpserver.exceptions import ToolError
-from mcp.types import ImageContent
+from mcp.types import ImageContent, TextContent
 
 from conftest import add
 from gworkspace_mcp import context
@@ -101,11 +101,26 @@ def test_thumbnail_returns_image_content(api, tmp_path):
     pages.getThumbnail.assert_called_once_with(
         presentationId=PRES, pageObjectId="p1",
         thumbnailProperties_thumbnailSize="MEDIUM", thumbnailProperties_mimeType="PNG")
+    texts = [c for c in result.content if isinstance(c, TextContent)]
     images = [c for c in result.content if isinstance(c, ImageContent)]
-    assert len(images) == 1
+    assert len(result.content) == 2 and len(texts) == 1 and len(images) == 1
+    assert json.loads(texts[0].text) == {"path": str(tmp_path / "p1.png"), "bytes": len(PNG)}
     assert images[0].mime_type == "image/png"
     assert base64.b64decode(images[0].data) == PNG
     assert (tmp_path / "p1.png").read_bytes() == PNG
+    assert result.structured_content is None
+
+
+def test_thumbnail_without_save_to_returns_only_image(api):
+    mcp, build = api
+    pages = build.return_value.presentations.return_value.pages.return_value
+    pages.getThumbnail.return_value.execute.return_value = {"contentUrl": "https://lh3.example/x"}
+    with mock.patch.object(slides, "_download", return_value=PNG):
+        result = call(mcp, "slides_page_thumbnail", {"presentation": PRES, "page_id": "p1"})
+    assert len(result.content) == 1 and isinstance(result.content[0], ImageContent)
+    assert base64.b64decode(result.content[0].data) == PNG
+    tools = {t.name: t for t in anyio.run(mcp.list_tools)}
+    assert tools["slides_page_thumbnail"].output_schema is None
 
 
 def test_thumbnail_save_to_file_path(api, tmp_path):

@@ -9,7 +9,7 @@ from googleapiclient.http import MediaFileUpload, MediaInMemoryUpload
 from mcp.server.mcpserver import Image
 
 from ..config import ConfigError
-from ..context import resolve_file_id
+from ..context import http_error_message, resolve_file_id
 from . import drive_content as dc
 from .comments import fetch_comments, render_comments
 
@@ -43,6 +43,19 @@ EXPORT_EXTENSIONS = {"text/plain": ".txt", "text/csv": ".csv", "text/markdown": 
                      "application/vnd.oasis.opendocument.text": ".odt",
                      "application/vnd.oasis.opendocument.spreadsheet": ".ods",
                      "application/vnd.oasis.opendocument.presentation": ".odp"}
+# Export types Drive supports for each Google file type, keyed by save_to extension.
+EXPORT_BY_EXTENSION = {
+    dc.DOC_MIME: {".docx": dc.DOCX_MIME, ".pdf": dc.PDF_MIME,
+                  ".odt": "application/vnd.oasis.opendocument.text", ".rtf": "application/rtf",
+                  ".txt": "text/plain", ".html": "text/html", ".md": "text/markdown",
+                  ".epub": "application/epub+zip"},
+    dc.SHEET_MIME: {".xlsx": dc.XLSX_MIME, ".ods": "application/vnd.oasis.opendocument.spreadsheet",
+                    ".csv": "text/csv", ".tsv": "text/tab-separated-values", ".pdf": dc.PDF_MIME},
+    dc.SLIDES_MIME: {".pptx": dc.PPTX_MIME, ".odp": "application/vnd.oasis.opendocument.presentation",
+                     ".pdf": dc.PDF_MIME, ".txt": "text/plain"},
+    dc.DRAWING_MIME: {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+                      ".svg": "image/svg+xml", ".pdf": dc.PDF_MIME},
+}
 SHARE_ROLES = ("reader", "commenter", "writer")
 SHARE_TYPES = ("user", "group", "domain", "anyone")
 
@@ -56,11 +69,30 @@ def escape_query(text: str) -> str:
     return text.replace("\\", "\\\\").replace("'", "\\'")
 
 
+# Drive query syntax: quotes, comparison operators, and the keywords contains, in, has,
+# and, or, not as whole words. A query with none of these is plain search text.
+_QUERY_SYNTAX = re.compile(r"['\"=<>]|\b(?:contains|in|has|and|or|not)\b")
+# Boolean fields that are a valid Drive query on their own.
+_BARE_FIELDS = {"starred", "sharedWithMe", "trashed", "hidden"}
+
+
+def is_query_syntax(query: str) -> bool:
+    """Whether a search string uses Drive query syntax rather than being plain search text."""
+    q = query.strip()
+    return q in _BARE_FIELDS or bool(_QUERY_SYNTAX.search(q))
+
+
 def build_files_query(query: str) -> str:
-    """Return a raw Drive query with `trashed = false` added unless it already mentions trashed."""
+    """Return a Drive query with `trashed = false` added unless it already mentions trashed.
+
+    Plain text (no Drive query syntax) becomes a search of file names and contents.
+    """
     q = query.strip()
     if not q:
         return "trashed = false"
+    if not is_query_syntax(q):
+        text = escape_query(q)
+        return f"(name contains '{text}' or fullText contains '{text}') and trashed = false"
     if re.search(r"\btrashed\b", q):
         return q
     return f"({q}) and trashed = false"
@@ -240,6 +272,32 @@ def export_text(drive, file_id: str, mime: str) -> str:
         "utf-8", errors="replace")
 
 
+def export_type(mime: str, export_mime_type: str | None, save_to: str | None) -> str | None:
+    """The export mime type for a Google file, from export_mime_type or the save_to extension.
+
+    A save_to file name whose extension Drive can export this file type to picks that
+    type. An extension Drive cannot export to, or one that disagrees with
+    export_mime_type, raises ValueError. With no usable extension, the result is
+    export_mime_type or the default export for the file type.
+    """
+    ext = ""
+    if save_to and not os.path.isdir(os.path.expanduser(save_to)):
+        ext = os.path.splitext(save_to.rstrip("/" + os.sep))[1].lower()
+    by_ext = EXPORT_BY_EXTENSION.get(mime)
+    if ext and by_ext is not None:
+        kind = mime.removeprefix(dc.GOOGLE)
+        supported = ", ".join(by_ext)
+        if ext not in by_ext:
+            raise ValueError(f"Drive cannot export a Google {kind} file as {ext}. "
+                             f"Give save_to one of these extensions: {supported}.")
+        if export_mime_type and export_mime_type != by_ext[ext]:
+            raise ValueError(f"export_mime_type {export_mime_type} does not match the save_to "
+                             f"extension {ext}, which means {by_ext[ext]}. Drop export_mime_type "
+                             "or change the extension to match it.")
+        return by_ext[ext]
+    return export_mime_type or DEFAULT_EXPORTS.get(mime)
+
+
 def safe_name(name: str, fallback: str) -> str:
     cleaned = re.sub(r"[/\\\x00]", "_", name).strip().lstrip(".")
     return cleaned or fallback
@@ -250,9 +308,12 @@ def register(mcp, ctx):
     def drive_search(query: str = "", page_size: int = 20, page_token: str | None = None,
                      order_by: str | None = None, rich_metadata: bool = False,
                      account: str | None = None) -> dict:
-        """Search Google Drive (My Drive, shared with me, and shared drives) with a Drive query.
+        """Search Google Drive (My Drive, shared with me, and shared drives) by text or Drive query.
 
-        `query` is raw Drive v3 query syntax. Combine terms with `and`, `or`, `not` and
+        `query` is either plain search text or raw Drive v3 query syntax. Plain text
+        with no quotes, operators (=, !=, <, >) or keywords (contains, in, has, and, or,
+        not), such as `meeting notes`, finds files whose name or content contains it.
+        Raw syntax is passed to Drive as it is. Combine terms with `and`, `or`, `not` and
         parentheses, and put strings in single quotes (escape a quote as \\'). Examples:
           name contains 'budget'
           fullText contains 'quarterly review' and modifiedTime > '2026-01-01T00:00:00'
@@ -279,7 +340,18 @@ def register(mcp, ctx):
             params["pageToken"] = page_token
         if order_by:
             params["orderBy"] = order_by
-        result = ctx.service(account, "drive").files().list(**params).execute()
+        try:
+            result = ctx.service(account, "drive").files().list(**params).execute()
+        except HttpError as e:
+            message = http_error_message(e)
+            if is_query_syntax(query) and str(getattr(e.resp, "status", "")) == "400" \
+                    and "Invalid Value" in message:
+                raise ValueError(f"{message} Drive could not parse the query. Check the syntax, "
+                                 "for example: name contains 'budget', or "
+                                 "fullText contains 'quarterly review' and modifiedTime > "
+                                 "'2026-01-01T00:00:00'. Plain text with no quotes or operators "
+                                 "also works.") from None
+            raise
         out = {"files": result.get("files", [])}
         if result.get("nextPageToken"):
             out["nextPageToken"] = result["nextPageToken"]
@@ -300,7 +372,18 @@ def register(mcp, ctx):
                       supportsAllDrives=True, includeItemsFromAllDrives=True)
         if page_token:
             params["pageToken"] = page_token
-        result = ctx.service(account, "drive").files().list(**params).execute()
+        try:
+            result = ctx.service(account, "drive").files().list(**params).execute()
+        except HttpError as e:
+            message = http_error_message(e)
+            if is_query_syntax(query) and str(getattr(e.resp, "status", "")) == "400" \
+                    and "Invalid Value" in message:
+                raise ValueError(f"{message} Drive could not parse the query. Check the syntax, "
+                                 "for example: name contains 'budget', or "
+                                 "fullText contains 'quarterly review' and modifiedTime > "
+                                 "'2026-01-01T00:00:00'. Plain text with no quotes or operators "
+                                 "also works.") from None
+            raise
         out = {"files": result.get("files", [])}
         if result.get("nextPageToken"):
             out["nextPageToken"] = result["nextPageToken"]
@@ -388,7 +471,10 @@ def register(mcp, ctx):
         exported: Docs as text/plain, Sheets as text/csv (first tab only), Slides as
         text/plain and Drawings as image/png, unless `export_mime_type` names another
         format (for example application/pdf, text/markdown, or the .docx, .xlsx or .pptx
-        mime type). `revision_id` (from drive_list_revisions) downloads an older version,
+        mime type). When `save_to` is a file name, its extension picks the export
+        format: Docs .docx .pdf .odt .rtf .txt .html .md .epub, Sheets .xlsx .ods .csv
+        .tsv .pdf, Slides .pptx .odp .pdf .txt, Drawings .png .jpg .svg .pdf. Another
+        extension, or an `export_mime_type` that disagrees with it, is refused. `revision_id` (from drive_list_revisions) downloads an older version,
         which works only for files that are not Google Docs, Sheets or Slides.
 
         `save_to` is a path on this machine (~ is expanded). When it is an existing
@@ -413,7 +499,7 @@ def register(mcp, ctx):
             if revision_id:
                 raise ValueError("Drive cannot download an older revision of a Google Docs, Sheets, "
                                  "Slides or Drawings file. Drop revision_id to export the current version.")
-            out_mime = export_mime_type or DEFAULT_EXPORTS.get(mime)
+            out_mime = export_type(mime, export_mime_type, save_to)
             if not out_mime:
                 raise ValueError(f"Files of type {mime} need an export_mime_type, such as application/pdf.")
             request = drive.files().export_media(fileId=fid, mimeType=out_mime)

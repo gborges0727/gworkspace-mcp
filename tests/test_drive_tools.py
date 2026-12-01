@@ -82,6 +82,14 @@ def set_meta(g, mime, name="File", size=None):
     ("starred or sharedWithMe", "(starred or sharedWithMe) and trashed = false"),
     ("trashed = true", "trashed = true"),
     ("name contains 'x' and trashed = true", "name contains 'x' and trashed = true"),
+    ("meeting", "(name contains 'meeting' or fullText contains 'meeting') and trashed = false"),
+    ("  q3 budget  ", "(name contains 'q3 budget' or fullText contains 'q3 budget') and trashed = false"),
+    ("Bob\\s notes\\x", "(name contains 'Bob\\\\s notes\\\\x' or fullText contains "
+                         "'Bob\\\\s notes\\\\x') and trashed = false"),
+    ("modifiedTime > '2026-01-01'", "(modifiedTime > '2026-01-01') and trashed = false"),
+    ("'abc' in parents", "('abc' in parents) and trashed = false"),
+    ("not starred", "(not starred) and trashed = false"),
+    ("sharedWithMe", "(sharedWithMe) and trashed = false"),
 ])
 def test_build_files_query(query, expected):
     assert drive_mod.build_files_query(query) == expected
@@ -98,6 +106,40 @@ def test_search_files_params(google):
     assert kw["pageSize"] == 100 and kw["pageToken"] == "p" and kw["orderBy"] == "name"
     assert kw["supportsAllDrives"] and kw["includeItemsFromAllDrives"]
     assert "webViewLink" in kw["fields"] and "owners" not in kw["fields"]
+
+
+def test_search_plain_text_escapes_quote(google):
+    files = google.drive.files.return_value
+    files.list.return_value.execute.return_value = {"files": []}
+    call(google.mcp, "drive_search", {"query": "O'Brien"})
+    # A quote counts as query syntax, so the text passes through unchanged.
+    assert files.list.call_args.kwargs["q"] == "(O'Brien) and trashed = false"
+    assert drive_mod.escape_query("it's") == "it\\'s"
+
+
+def test_search_invalid_raw_query_adds_examples(google):
+    files = google.drive.files.return_value
+    files.list.return_value.execute.side_effect = HttpError(
+        mock.MagicMock(status=400), b'{"error": {"message": "Invalid Value"}}')
+    with pytest.raises(ToolError) as err:
+        call(google.mcp, "drive_search", {"query": "name = budget"})
+    msg = str(err.value)
+    assert "Google API error 400: Invalid Value. Drive could not parse the query." in msg
+    assert "name contains 'budget'" in msg and "fullText contains 'quarterly review'" in msg
+
+
+def test_search_other_errors_have_no_query_hint(google):
+    files = google.drive.files.return_value
+    files.list.return_value.execute.side_effect = HttpError(
+        mock.MagicMock(status=400), b'{"error": {"message": "Invalid Value"}}')
+    with pytest.raises(ToolError) as err:
+        call(google.mcp, "drive_search", {"query": "meeting"})
+    assert "Drive could not parse" not in str(err.value)
+    files.list.return_value.execute.side_effect = HttpError(
+        mock.MagicMock(status=500), b'{"error": {"message": "Backend Error"}}')
+    with pytest.raises(ToolError) as err:
+        call(google.mcp, "drive_search", {"query": "name = budget"})
+    assert "Drive could not parse" not in str(err.value)
 
 
 def test_search_files_rich_metadata(google):
@@ -371,6 +413,52 @@ def test_download_save_to_file_path_and_custom_export(google, tmp_path):
     out = call(google.mcp, "drive_download",
                {"file": FID, "save_to": str(target), "export_mime_type": dc.PDF_MIME})
     assert out["path"] == str(target) and target.read_bytes() == b"%PDF"
+
+
+@pytest.mark.parametrize("mime,name,expected", [
+    (dc.DOC_MIME, "out.docx", dc.DOCX_MIME),
+    (dc.DOC_MIME, "out.MD", "text/markdown"),
+    (dc.SHEET_MIME, "out.xlsx", dc.XLSX_MIME),
+    (dc.SHEET_MIME, "out.tsv", "text/tab-separated-values"),
+    (dc.SLIDES_MIME, "out.pptx", dc.PPTX_MIME),
+    (dc.DRAWING_MIME, "out.svg", "image/svg+xml"),
+])
+def test_download_export_type_from_extension(google, tmp_path, mime, name, expected):
+    set_meta(google, mime, name="Plan")
+    google.drive.files.return_value.export_media.return_value.data = b"data"
+    target = tmp_path / name
+    out = call(google.mcp, "drive_download", {"file": FID, "save_to": str(target)})
+    assert out == {"path": str(target), "bytes": 4, "mimeType": expected}
+    assert google.drive.files.return_value.export_media.call_args.kwargs["mimeType"] == expected
+
+
+def test_download_refuses_unsupported_extension(google, tmp_path):
+    set_meta(google, dc.SHEET_MIME, name="Budget")
+    google.drive.files.return_value.export_media.return_value.data = AssertionError("downloaded")
+    with pytest.raises(ToolError, match=r"spreadsheet file as \.docx.*\.xlsx, \.ods, \.csv, \.tsv, \.pdf"):
+        call(google.mcp, "drive_download", {"file": FID, "save_to": str(tmp_path / "b.docx")})
+    assert not (tmp_path / "b.docx").exists()
+
+
+def test_download_refuses_export_type_that_disagrees_with_extension(google, tmp_path):
+    set_meta(google, dc.DOC_MIME, name="Plan")
+    google.drive.files.return_value.export_media.return_value.data = AssertionError("downloaded")
+    with pytest.raises(ToolError, match="does not match the save_to extension .docx"):
+        call(google.mcp, "drive_download",
+             {"file": FID, "save_to": str(tmp_path / "p.docx"), "export_mime_type": dc.PDF_MIME})
+    google.drive.files.return_value.export_media.return_value.data = b"%PDF"
+    out = call(google.mcp, "drive_download",
+               {"file": FID, "save_to": str(tmp_path / "p.pdf"), "export_mime_type": dc.PDF_MIME})
+    assert out["mimeType"] == dc.PDF_MIME
+
+
+def test_download_folder_save_to_keeps_default_export(google, tmp_path):
+    folder = tmp_path / "out.docx"
+    folder.mkdir()
+    set_meta(google, dc.DOC_MIME, name="Plan")
+    google.drive.files.return_value.export_media.return_value.data = b"text"
+    out = call(google.mcp, "drive_download", {"file": FID, "save_to": str(folder)})
+    assert out == {"path": str(folder / "Plan.txt"), "bytes": 4, "mimeType": "text/plain"}
 
 
 def test_download_save_to_missing_folder(google, tmp_path):
