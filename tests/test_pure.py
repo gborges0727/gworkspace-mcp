@@ -3,7 +3,7 @@ import pytest
 from gworkspace_mcp.auth import parse_pasted_redirect
 from gworkspace_mcp.config import ConfigError, Store, validate_label
 from gworkspace_mcp.context import resolve_file_id
-from gworkspace_mcp.tools.drive import build_search_query, escape_query
+from gworkspace_mcp.tools.drive import escape_query
 
 DOC_ID = "1AbC-dEf_GhIjKlMnOpQrStUvWxYz0123456789"
 
@@ -64,14 +64,6 @@ def test_escape_query():
     assert escape_query("it's") == "it\\'s"
     assert escape_query("a\\b") == "a\\\\b"
     assert escape_query("\\'") == "\\\\\\'"
-
-
-def test_build_search_query():
-    base = "mimeType='application/vnd.google-apps.document' and trashed=false"
-    assert build_search_query("") == base
-    assert build_search_query("Bob's plan") == (
-        base + " and (name contains 'Bob\\'s plan' or fullText contains 'Bob\\'s plan')"
-    )
 
 
 @pytest.mark.parametrize("label", ["llc", "personal", "a", "work_2", "x-y", "a" * 32])

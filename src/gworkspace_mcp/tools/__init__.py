@@ -1,8 +1,8 @@
 """Tool modules. Each exposes register(mcp, ctx). See gworkspace_mcp/context.py."""
 
-from . import accounts, docs, drive, sheets, slides
+from . import accounts, comments, docs, drive, sheets, slides
 
-MODULES = (accounts, drive, docs, sheets, slides)
+MODULES = (accounts, drive, docs, sheets, slides, comments)
 
 
 def register_all(mcp, ctx) -> None:

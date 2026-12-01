@@ -9,6 +9,8 @@ import pytest
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
+from test_server import EXPECTED
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -27,7 +29,7 @@ async def list_tools(home: Path) -> list[str]:
 
 
 @pytest.mark.skipif(shutil.which("uv") is None, reason="uv not on PATH")
-def test_stdio_lists_six_tools(tmp_path):
+def test_stdio_lists_all_tools(tmp_path):
     names = anyio.run(list_tools, tmp_path / "empty-home")
-    assert names == sorted(["list_accounts", "search_docs", "read_doc",
-                            "create_doc", "append_text", "replace_text"])
+    assert names == EXPECTED
+    assert len(names) == 41

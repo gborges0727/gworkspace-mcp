@@ -107,6 +107,8 @@ class Context:
         self.store = store
         # label -> (account file mtime, credentials, {"api/version": client})
         self._cache: dict[str, tuple[float, object, dict]] = {}
+        # names of tools registered with writes=True
+        self.write_tools: set[str] = set()
 
     def account(self, account: str | Account | None) -> Account:
         """Resolve a label, email, or None (default or only account) to an Account."""
@@ -161,6 +163,8 @@ class Context:
                 except (AuthError, ConfigError, ValueError) as e:
                     raise ToolError(str(e)) from None
 
+            if writes:
+                self.write_tools.add(tool_kwargs.get("name") or fn.__name__)
             return mcp.tool(**tool_kwargs)(wrapper)
 
         return decorator
