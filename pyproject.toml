@@ -1,0 +1,42 @@
+[project]
+name = "gworkspace-accounts-mcp"
+version = "0.1.0"
+description = "Local MCP server for Google Docs, Drive, Sheets and Slides across several Google accounts"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
+keywords = ["mcp", "google-workspace", "google-docs", "google-drive", "google-sheets", "google-slides", "model-context-protocol"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Office/Business",
+]
+dependencies = [
+    "mcp>=1.10,<2",
+    "google-api-python-client",
+    "google-auth",
+    "google-auth-oauthlib",
+]
+
+[project.scripts]
+gworkspace-mcp = "gworkspace_mcp.__main__:main"
+gworkspace-accounts-mcp = "gworkspace_mcp.__main__:main"
+
+[dependency-groups]
+dev = ["pytest"]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/gworkspace_mcp"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
