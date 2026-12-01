@@ -24,7 +24,7 @@ class Google:
     def __init__(self):
         self.apis: dict[str, mock.MagicMock] = {}
 
-    def __call__(self, api, version, credentials=None, cache_discovery=False):
+    def __call__(self, api, version, **kwargs):
         return self.apis.setdefault(api, self._new(api))
 
     def _new(self, api):
@@ -360,3 +360,106 @@ def test_move_event(google):
     kw = kwargs(google.events.move)
     assert kw["destination"] == "team@group" and kw["calendarId"] == "primary"
     google.events.get.assert_not_called()
+
+
+# ---- review fixes ------------------------------------------------------------------
+
+def test_list_events_future_min_sets_max_a_week_later(google):
+    google.events.list.return_value.execute.return_value = {"items": []}
+    call(google.mcp, "calendar_list_events", {"time_min": "2027-06-01", "account": "llc"})
+    kw = kwargs(google.events.list)
+    assert kw["timeMin"] == "2027-06-01T00:00:00-04:00"
+    assert kw["timeMax"] == "2027-06-08T00:00:00-04:00"
+
+
+@pytest.mark.parametrize("t_max", ["2026-12-03", "2026-12-02T10:00"])
+def test_list_events_max_not_after_min_refused(google, t_max):
+    with pytest.raises(ToolError, match="must be after time_min"):
+        call(google.mcp, "calendar_list_events", {"time_min": "2026-12-03", "time_max": t_max,
+                                                 "account": "llc"})
+    google.events.list.assert_not_called()
+
+
+def test_find_meeting_times_free_minutes_on_fall_back_day(google):
+    google.cal.freebusy.return_value.query.return_value.execute.return_value = {
+        "calendars": {"primary": {"busy": []}}}
+    out = call(google.mcp, "calendar_find_meeting_times", {
+        "duration_minutes": 30, "attendees": [], "time_min": "2026-11-01", "time_max": "2026-11-02",
+        "working_hours_start": "00:00", "working_hours_end": "23:59", "include_weekends": True,
+        "account": "llc"})
+    assert out["slots"][0]["freeMinutes"] == 24 * 60 + 59
+
+
+def recurring(start, end, **extra):
+    return {"start": {**start, "timeZone": NY} if "dateTime" in start else start,
+            "end": {**end, "timeZone": NY} if "dateTime" in end else end, **extra}
+
+
+INSTANCE = recurring({"dateTime": "2026-12-07T10:00:00-05:00"}, {"dateTime": "2026-12-07T11:00:00-05:00"},
+                     id="s_20261207T150000Z", recurringEventId="s")
+MASTER = recurring({"dateTime": "2026-01-05T10:00:00-05:00"}, {"dateTime": "2026-01-05T11:00:00-05:00"},
+                   id="s", recurrence=["RRULE:FREQ=WEEKLY;BYDAY=MO"])
+
+
+def series_patch(google, instance, master, **args):
+    google.events.get.return_value.execute.side_effect = [instance, master]
+    google.events.patch.return_value.execute.return_value = master
+    call(google.mcp, "calendar_update_event", {"event_id": instance["id"], "scope": "series",
+                                              "send_updates": "none", "account": "llc", **args})
+    assert kwargs(google.events.patch)["eventId"] == master["id"]
+    return kwargs(google.events.patch)["body"]
+
+
+def test_series_move_from_instance_keeps_master_date(google):
+    body = series_patch(google, INSTANCE, MASTER, start="2026-12-07T14:00")
+    assert body["start"]["dateTime"] == "2026-01-05T14:00:00-05:00"
+    assert body["end"]["dateTime"] == "2026-01-05T15:00:00-05:00"
+
+
+def test_series_move_from_instance_by_a_day(google):
+    body = series_patch(google, INSTANCE, MASTER, start="2026-12-08T10:00")
+    assert body["start"]["dateTime"] == "2026-01-06T10:00:00-05:00"
+    assert body["end"]["dateTime"] == "2026-01-06T11:00:00-05:00"
+
+
+def test_series_move_from_instance_across_dst(google):
+    summer = recurring({"dateTime": "2026-07-06T10:00:00-04:00"}, {"dateTime": "2026-07-06T11:00:00-04:00"},
+                       id="s", recurrence=["RRULE:FREQ=WEEKLY;BYDAY=MO"])
+    body = series_patch(google, INSTANCE, summer, start="2026-12-07T14:00")
+    assert body["start"]["dateTime"] == "2026-07-06T14:00:00-04:00"
+    assert body["end"]["dateTime"] == "2026-07-06T15:00:00-04:00"
+
+
+def test_series_end_only_from_instance(google):
+    body = series_patch(google, INSTANCE, MASTER, end="2026-12-07T11:30")
+    assert "start" not in body
+    assert body["end"]["dateTime"] == "2026-01-05T11:30:00-05:00"
+
+
+def test_series_timed_to_all_day_from_instance(google):
+    body = series_patch(google, INSTANCE, MASTER, start="2026-12-07")
+    assert body["start"] == {"date": "2026-01-05", "dateTime": None, "timeZone": None}
+    assert body["end"] == {"date": "2026-01-06", "dateTime": None, "timeZone": None}
+
+
+def test_series_all_day_shift_from_instance(google):
+    inst = recurring({"date": "2026-12-07"}, {"date": "2026-12-08"}, id="a_20261207", recurringEventId="a")
+    master = recurring({"date": "2026-01-05"}, {"date": "2026-01-06"}, id="a",
+                       recurrence=["RRULE:FREQ=WEEKLY"])
+    body = series_patch(google, inst, master, start="2026-12-09")
+    assert body["start"] == {"date": "2026-01-07"} and body["end"] == {"date": "2026-01-08"}
+
+
+def test_series_on_master_id_uses_given_times(google):
+    google.set_event(MASTER)
+    google.events.patch.return_value.execute.return_value = MASTER
+    call(google.mcp, "calendar_update_event", {"event_id": "s", "scope": "series", "start": "2026-01-05T14:00",
+                                              "send_updates": "none", "account": "llc"})
+    assert kwargs(google.events.patch)["body"]["start"]["dateTime"] == "2026-01-05T14:00:00-05:00"
+
+
+def test_scope_this_on_series_master_refused(google):
+    google.set_event(MASTER)
+    with pytest.raises(ToolError, match="single_events=True"):
+        call(google.mcp, "calendar_update_event", {"event_id": "s", "summary": "x", "account": "llc"})
+    google.events.patch.assert_not_called()

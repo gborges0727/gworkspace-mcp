@@ -64,25 +64,58 @@ def element_text(el: dict) -> str:
     return ""
 
 
-def element_box(el: dict) -> dict:
-    """Position and size in points, with the transform's scale applied to the size."""
-    t = el.get("transform") or {}
+IDENTITY = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0)
+
+
+def affine(t: dict | None) -> tuple[float, float, float, float, float, float]:
+    """Return a Slides AffineTransform as (scaleX, shearX, translateX, shearY, scaleY, translateY).
+
+    The translations are converted to points. A missing transform is the identity.
+    """
+    t = t or {}
     tf = _unit_factor(t.get("unit"))
+    return (float(t.get("scaleX", 1.0)), float(t.get("shearX", 0.0)), float(t.get("translateX", 0.0)) * tf,
+            float(t.get("shearY", 0.0)), float(t.get("scaleY", 1.0)), float(t.get("translateY", 0.0)) * tf)
+
+
+def compose(parent: tuple, child: tuple) -> tuple:
+    """Return the transform that applies child first and then parent (the matrix product parent x child).
+
+    A page element inside a group has a transform relative to the group, so its
+    transform on the page is compose(group's page transform, its own transform).
+    """
+    a, b, c, d, e, f = parent
+    sx, shx, tx, shy, sy, ty = child
+    return (a * sx + b * shy, a * shx + b * sy, a * tx + b * ty + c,
+            d * sx + e * shy, d * shx + e * sy, d * tx + e * ty + f)
+
+
+def page_transform(el: dict, parent: tuple = IDENTITY) -> tuple:
+    """Return the element's transform on the page, given its parent group's page transform."""
+    return compose(parent, affine(el.get("transform")))
+
+
+def element_box(el: dict, parent: tuple = IDENTITY) -> dict:
+    """Position and size in points on the page, with the composed transform's scale applied to the size.
+
+    parent is the page transform of the group that holds el (from page_transform),
+    or the identity for an element placed directly on the slide.
+    """
+    sx, _, tx, _, sy, ty = page_transform(el, parent)
     size = el.get("size") or {}
-    sx, sy = t.get("scaleX", 1.0), t.get("scaleY", 1.0)
-    box = {"x": round(t.get("translateX", 0.0) * tf, 2), "y": round(t.get("translateY", 0.0) * tf, 2)}
+    box = {"x": round(tx, 2), "y": round(ty, 2)}
     w, h = size.get("width"), size.get("height")
     box["width"] = round(w.get("magnitude", 0.0) * _unit_factor(w.get("unit")) * sx, 2) if w else None
     box["height"] = round(h.get("magnitude", 0.0) * _unit_factor(h.get("unit")) * sy, 2) if h else None
     return box
 
 
-def outline_element(el: dict) -> dict:
+def outline_element(el: dict, parent: tuple = IDENTITY) -> dict:
     out = {"objectId": el.get("objectId"), "kind": element_kind(el)}
     placeholder = (el.get("shape") or {}).get("placeholder")
     if placeholder:
         out["placeholder"] = placeholder.get("type")
-    out.update(element_box(el))
+    out.update(element_box(el, parent))
     if "table" in el:
         out["rows"] = el["table"].get("rows")
         out["columns"] = el["table"].get("columns")
@@ -90,7 +123,8 @@ def outline_element(el: dict) -> dict:
     if text.strip():
         out["text"] = _truncate(text)
     if "elementGroup" in el:
-        out["children"] = [outline_element(c) for c in el["elementGroup"].get("children", [])]
+        own = page_transform(el, parent)
+        out["children"] = [outline_element(c, own) for c in el["elementGroup"].get("children", [])]
     return out
 
 

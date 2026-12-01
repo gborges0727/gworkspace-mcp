@@ -63,6 +63,43 @@ def add_duration(start: datetime, delta: timedelta) -> datetime:
     return (start.astimezone(UTC) + delta).astimezone(start.tzinfo)
 
 
+def elapsed(start: datetime, end: datetime) -> timedelta:
+    """Return the real time between two aware datetimes, correct across DST changes.
+
+    Python subtracts two datetimes that share one ZoneInfo by their wall clocks and
+    ignores an offset change between them, so both go to UTC first.
+    """
+    return end.astimezone(UTC) - start.astimezone(UTC)
+
+
+def shift_like(new: date | datetime, old: date | datetime, base: date | datetime,
+               zone: str) -> date | datetime:
+    """Move base by the change from old to new, measured on the wall clock of zone.
+
+    Used to apply an edit made on one instance of a recurring event to the series
+    master. When old and new are both date-times, base moves by the same wall-clock
+    shift (days and time of day), so 10:00 to 14:00 on the instance moves the master
+    from 10:00 to 14:00 on its own date. When new and old differ in kind (all day and
+    timed), base moves by the change in calendar days, and a timed result takes new's
+    time of day. The result has new's kind.
+    """
+    tz = zone_info(zone)
+
+    def local(p):
+        return p.astimezone(tz).replace(tzinfo=None) if isinstance(p, datetime) else p
+
+    def day(p):
+        return p.date() if isinstance(p, datetime) else p
+
+    new_l, old_l, base_l = local(new), local(old), local(base)
+    if all(isinstance(p, datetime) for p in (new_l, old_l, base_l)):
+        return (base_l + (new_l - old_l)).replace(tzinfo=tz)
+    moved = day(base_l) + (day(new_l) - day(old_l))
+    if not isinstance(new_l, datetime):
+        return moved
+    return datetime.combine(moved, new_l.time(), tz)
+
+
 def event_time(point: date | datetime, zone: str | None = None) -> dict:
     """Return a Calendar API start or end object for a date or an aware datetime."""
     if not isinstance(point, datetime):
@@ -183,7 +220,7 @@ def find_free_slots(busy: list[tuple[datetime, datetime]], window_start: datetim
             for b_start, b_end in [*[b for b in blocks if b[1] > lo and b[0] < hi], (hi, hi)]:
                 gap_end = min(b_start, hi)
                 begin = align_up(cursor.astimezone(tz), step)
-                if gap_end - begin >= duration:
+                if elapsed(begin, gap_end) >= duration:
                     slots.append((begin, gap_end.astimezone(tz)))
                     if len(slots) >= max_results:
                         break

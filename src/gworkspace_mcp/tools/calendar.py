@@ -78,6 +78,9 @@ def register(mcp, ctx):
                     show_deleted: bool = False, account: str | None = None) -> dict:
         """List calendar events on a calendar between time_min and time_max (default: now to 7 days from now).
 
+        time_min defaults to now. time_max defaults to 7 days after time_min, and must
+        be after time_min when both are given.
+
         Times are RFC 3339 date-times with an offset, date-times without one (read in the
         calendar's time zone), or plain dates (midnight in the calendar's time zone).
         `query` is free text matched against summary, description, location and attendees.
@@ -90,11 +93,15 @@ def register(mcp, ctx):
         """
         acct = ctx.account(account)
         zone = calendar_zone(acct, calendar_id)
-        now = datetime.now(UTC)
+        lo = ct.to_rfc3339(time_min, zone) if time_min else datetime.now(UTC).isoformat()
+        hi = ct.to_rfc3339(time_max, zone) if time_max else (datetime.fromisoformat(lo)
+                                                            + timedelta(days=7)).isoformat()
+        if datetime.fromisoformat(hi) <= datetime.fromisoformat(lo):
+            raise ValueError(f"time_max ({hi}) must be after time_min ({lo}).")
         params = {
             "calendarId": calendar_id,
-            "timeMin": ct.to_rfc3339(time_min, zone) if time_min else now.isoformat(),
-            "timeMax": ct.to_rfc3339(time_max, zone) if time_max else (now + timedelta(days=7)).isoformat(),
+            "timeMin": lo,
+            "timeMax": hi,
             "maxResults": max(1, min(int(max_results), MAX_EVENTS)),
             "singleEvents": single_events,
             "showDeleted": show_deleted,
@@ -212,7 +219,7 @@ def register(mcp, ctx):
                "slots": [{"start": s.isoformat(), "end": e.isoformat(),
                           "startLocal": ct.local_string({"dateTime": s.isoformat()}, zone),
                           "endLocal": ct.local_string({"dateTime": e.isoformat()}, zone),
-                          "freeMinutes": int((e - s).total_seconds() // 60)} for s, e in slots]}
+                          "freeMinutes": int(ct.elapsed(s, e).total_seconds() // 60)} for s, e in slots]}
         if unreadable:
             out["unreadable"] = unreadable
             out["note"] = ("These calendars could not be read, so the slots ignore their schedules: "
@@ -288,8 +295,19 @@ def register(mcp, ctx):
         Times use the same formats as calendar_create_event (RFC 3339, naive date-times read in
         time_zone or the event's zone, or plain dates for all day). Moving start without
         an end keeps the event's length. add_attendees and remove_attendees edit the
-        current guest list. For a recurring event, scope="this" changes only this
-        instance and scope="series" changes the whole series.
+        current guest list.
+
+        For a recurring event, scope="this" changes only the instance named by event_id
+        (an instance id from calendar_list_events with single_events=True). A
+        series master id (an event with recurrence, as calendar_list_events returns with
+        single_events=False) is refused with scope="this". scope="series" changes the
+        whole series. When event_id is an instance and scope="series", start and end
+        move the series by the change you made to that instance, measured on the wall
+        clock: the master keeps its own first date, so moving an instance from 10:00
+        to 14:00 the same day moves every occurrence to 14:00, and moving it one day
+        later moves every occurrence one day later. Passing only end changes the end
+        the same way and leaves the start alone. Switching between all day and timed
+        keeps the master's dates and takes the time of day you gave.
 
         Guests are emailed about the change by default when the event has any. send_updates
         is all, externalOnly or none. A no-send account refuses any change that emails
@@ -306,8 +324,15 @@ def register(mcp, ctx):
         api = events_api(acct)
         event = api.get(calendarId=calendar_id, eventId=event_id).execute()
         target_id = event.get("id") or event_id
+        instance = None
+        if scope == "this" and event.get("recurrence"):
+            raise ValueError(
+                "This id is the series master of a recurring event, so scope='this' would change the whole "
+                "series. Pass an instance id (from calendar_list_events with single_events=True) to change one "
+                "occurrence, or use scope='series' to change them all.")
         if scope == "series":
             if event.get("recurringEventId"):
+                instance = event
                 target_id = event["recurringEventId"]
                 event = api.get(calendarId=calendar_id, eventId=target_id).execute()
             elif not event.get("recurrence"):
@@ -324,7 +349,7 @@ def register(mcp, ctx):
         if show_as_busy is not None:
             patch["transparency"] = "opaque" if show_as_busy else "transparent"
         if start is not None or end is not None:
-            patch.update(moved_times(event, start, end, zone, time_zone))
+            patch.update(moved_times(event, start, end, zone, time_zone, instance))
         if add_attendees or remove_attendees:
             patch["attendees"] = ce.merge_attendees(event.get("attendees"), add_attendees, remove_attendees)
         params = {}
@@ -342,14 +367,26 @@ def register(mcp, ctx):
                 "changed": sorted(patch)}
 
     def moved_times(event: dict, start: str | None, end: str | None, zone: str,
-                    explicit_zone: str | None) -> dict:
-        """Return the start and end patch for a move, keeping the length when only start is given."""
+                    explicit_zone: str | None, instance: dict | None = None) -> dict:
+        """Return the start and end patch for a move, keeping the length when only start is given.
+
+        When instance is given, event is its series master and start and end are times
+        for that instance. Each moves the master's matching time by the same change
+        (see ct.shift_like), so the series keeps its first date.
+        """
         old_start, old_end = ct.google_point(event["start"]), ct.google_point(event["end"])
-        new_start = ct.parse_point(start, zone) if start is not None else old_start
+
+        def target(value: str, key: str, old):
+            point = ct.parse_point(value, zone)
+            if instance is None:
+                return point
+            return ct.shift_like(point, ct.google_point(instance[key]), old, zone)
+
+        new_start = target(start, "start", old_start) if start is not None else old_start
         if end is not None:
-            new_end = ct.parse_point(end, zone)
+            new_end = target(end, "end", old_end)
         elif isinstance(new_start, datetime) == isinstance(old_start, datetime):
-            length = old_end - old_start
+            length = ct.elapsed(old_start, old_end) if isinstance(old_start, datetime) else old_end - old_start
             new_end = ct.add_duration(new_start, length) if isinstance(new_start, datetime) else new_start + length
         elif isinstance(new_start, datetime):
             new_end = ct.add_duration(new_start, timedelta(hours=1))

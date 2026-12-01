@@ -231,3 +231,49 @@ def test_compact_event():
     assert len(out["description"]) < 2100 and out["description"].endswith("[truncated]")
     assert ce.compact_event({"id": "a", "start": {"date": "2026-12-03"}, "end": {"date": "2026-12-04"},
                              "hangoutLink": "https://meet/h"}, NY, ME)["allDay"] is True
+
+
+# ---- DST-correct lengths ---------------------------------------------------------
+
+def test_elapsed_counts_real_time_across_dst():
+    assert ct.elapsed(datetime(2026, 11, 1, 0, 0, tzinfo=TZ), datetime(2026, 11, 2, 0, 0, tzinfo=TZ)) \
+        == timedelta(hours=25)
+    assert ct.elapsed(datetime(2026, 3, 8, 0, 0, tzinfo=TZ), datetime(2026, 3, 9, 0, 0, tzinfo=TZ)) \
+        == timedelta(hours=23)
+
+
+def _whole_day(day, minutes):
+    start = datetime.combine(day, time(), TZ)
+    return ct.find_free_slots([], start, start + timedelta(days=1), NY, timedelta(minutes=minutes),
+                              time(0), time(23, 59), include_weekends=True, max_results=5)
+
+
+def test_free_slot_length_on_fall_back_day():
+    # 2026-11-01 00:00 to 23:59 on the New York clock is 24 h 59 min of real time.
+    out = _whole_day(date(2026, 11, 1), 24 * 60 + 30)
+    assert len(out) == 1
+    assert ct.elapsed(*out[0]) == timedelta(hours=24, minutes=59)
+
+
+def test_free_slot_length_on_spring_forward_day():
+    # 2026-03-08 00:00 to 23:59 on the New York clock is only 22 h 59 min of real time.
+    assert _whole_day(date(2026, 3, 8), 23 * 60 + 30) == []
+    out = _whole_day(date(2026, 3, 8), 22 * 60 + 30)
+    assert ct.elapsed(*out[0]) == timedelta(hours=22, minutes=59)
+
+
+# ---- shifting a series master by an instance edit ---------------------------------
+
+def test_shift_like_keeps_base_date():
+    new = ct.parse_point("2026-12-07T14:00", NY)
+    old = ct.parse_point("2026-12-07T10:00", NY)
+    base = ct.parse_point("2026-07-06T10:00", NY)  # EDT, while the instance is EST
+    assert ct.shift_like(new, old, base, NY).isoformat() == "2026-07-06T14:00:00-04:00"
+
+
+def test_shift_like_between_all_day_and_timed():
+    assert ct.shift_like(date(2026, 12, 8), ct.parse_point("2026-12-07T10:00", NY),
+                         ct.parse_point("2026-01-05T10:00", NY), NY) == date(2026, 1, 6)
+    assert ct.shift_like(ct.parse_point("2026-12-07T09:00", NY), date(2026, 12, 7), date(2026, 1, 5),
+                         NY).isoformat() == "2026-01-05T09:00:00-05:00"
+    assert ct.shift_like(date(2026, 12, 9), date(2026, 12, 7), date(2026, 1, 5), NY) == date(2026, 1, 7)
